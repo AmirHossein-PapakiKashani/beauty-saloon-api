@@ -34,10 +34,36 @@ public static class DbSeeder
             {
                 await context.Database.ExecuteSqlRawAsync(@"
                     ALTER TABLE IF EXISTS ""Users"" ADD COLUMN IF NOT EXISTS ""LastActiveAt"" timestamp with time zone;
+
                     ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""ServicePrices"" text;
+                    ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""AvatarUrl"" character varying(500);
+                    ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""DefaultCommissionRate"" numeric(5,2) DEFAULT 0 NOT NULL;
+                    ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""ServiceCommissionRates"" text;
+                    ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""UserId"" uuid;
                     UPDATE ""StaffMembers"" SET ""ServicePrices"" = '{}' WHERE ""ServicePrices"" IS NULL;
                     UPDATE ""StaffMembers"" SET ""Specialties"" = '[]' WHERE ""Specialties"" IS NULL;
                     UPDATE ""StaffMembers"" SET ""ServiceIds"" = '[]' WHERE ""ServiceIds"" IS NULL;
+                    UPDATE ""StaffMembers"" SET ""ServiceCommissionRates"" = '{}' WHERE ""ServiceCommissionRates"" IS NULL;
+
+                    ALTER TABLE IF EXISTS ""Appointments"" ADD COLUMN IF NOT EXISTS ""DelayMinutes"" integer DEFAULT 0 NOT NULL;
+                    ALTER TABLE IF EXISTS ""Appointments"" ADD COLUMN IF NOT EXISTS ""CommissionRate"" numeric(5,2) DEFAULT 0 NOT NULL;
+                    ALTER TABLE IF EXISTS ""Appointments"" ADD COLUMN IF NOT EXISTS ""CommissionEarned"" numeric(18,2) DEFAULT 0 NOT NULL;
+
+                    CREATE TABLE IF NOT EXISTS ""StaffLeaveRequests"" (
+                        ""Id"" uuid NOT NULL PRIMARY KEY,
+                        ""StaffMemberId"" uuid NOT NULL,
+                        ""LeaveType"" character varying(50) NOT NULL,
+                        ""StartDate"" timestamp with time zone NOT NULL,
+                        ""EndDate"" timestamp with time zone NOT NULL,
+                        ""Reason"" character varying(1000),
+                        ""Status"" character varying(50) NOT NULL,
+                        ""AdminComment"" character varying(1000),
+                        ""CreatedAt"" timestamp with time zone NOT NULL,
+                        ""UpdatedAt"" timestamp with time zone NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS ""IX_StaffLeaveRequests_StaffMemberId_Status"" ON ""StaffLeaveRequests"" (""StaffMemberId"", ""Status"");
+                    CREATE INDEX IF NOT EXISTS ""IX_StaffLeaveRequests_DateRange"" ON ""StaffLeaveRequests"" (""StartDate"", ""EndDate"");
+
                     CREATE TABLE IF NOT EXISTS ""Salons"" (
                         ""Id"" uuid NOT NULL PRIMARY KEY,
                         ""Name"" character varying(100) NOT NULL,
