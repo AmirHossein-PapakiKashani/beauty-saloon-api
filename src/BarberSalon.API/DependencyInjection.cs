@@ -34,6 +34,7 @@ public static class DependencyInjection
             "http://localhost:3500",
             "http://localhost:3001",
             "http://localhost:3150",
+            "http://localhost:3010",
             "http://127.0.0.1:3000",
             "http://127.0.0.1:3500",
             "http://127.0.0.1:3150",
