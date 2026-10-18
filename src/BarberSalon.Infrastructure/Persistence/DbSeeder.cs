@@ -20,36 +20,22 @@ namespace BarberSalon.Infrastructure.Persistence;
 /// </summary>
 public static class DbSeeder
 {
-    public static async Task SeedAsync(IServiceProvider serviceProvider)
+    public static readonly string[] EvolutionSqls = new[]
     {
-        using var scope = serviceProvider.CreateScope();
-        var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-
-        await context.Database.EnsureCreatedAsync();
-
-        // Ensure schema evolution columns and tables exist if database was created prior to recent updates
-        if (context.Database.IsRelational())
-        {
-            try
-            {
-                await context.Database.ExecuteSqlRawAsync(@"
-                    ALTER TABLE IF EXISTS ""Users"" ADD COLUMN IF NOT EXISTS ""LastActiveAt"" timestamp with time zone;
-
-                    ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""ServicePrices"" text;
-                    ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""AvatarUrl"" character varying(500);
-                    ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""DefaultCommissionRate"" numeric(5,2) DEFAULT 0 NOT NULL;
-                    ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""ServiceCommissionRates"" text;
-                    ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""UserId"" uuid;
-                    UPDATE ""StaffMembers"" SET ""ServicePrices"" = '{}' WHERE ""ServicePrices"" IS NULL;
-                    UPDATE ""StaffMembers"" SET ""Specialties"" = '[]' WHERE ""Specialties"" IS NULL;
-                    UPDATE ""StaffMembers"" SET ""ServiceIds"" = '[]' WHERE ""ServiceIds"" IS NULL;
-                    UPDATE ""StaffMembers"" SET ""ServiceCommissionRates"" = '{}' WHERE ""ServiceCommissionRates"" IS NULL;
-
-                    ALTER TABLE IF EXISTS ""Appointments"" ADD COLUMN IF NOT EXISTS ""DelayMinutes"" integer DEFAULT 0 NOT NULL;
-                    ALTER TABLE IF EXISTS ""Appointments"" ADD COLUMN IF NOT EXISTS ""CommissionRate"" numeric(5,2) DEFAULT 0 NOT NULL;
-                    ALTER TABLE IF EXISTS ""Appointments"" ADD COLUMN IF NOT EXISTS ""CommissionEarned"" numeric(18,2) DEFAULT 0 NOT NULL;
-
-                    CREATE TABLE IF NOT EXISTS ""StaffLeaveRequests"" (
+        @"ALTER TABLE IF EXISTS ""Users"" ADD COLUMN IF NOT EXISTS ""LastActiveAt"" timestamp with time zone;",
+        @"ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""ServicePrices"" text;",
+        @"ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""AvatarUrl"" character varying(500);",
+        @"ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""DefaultCommissionRate"" numeric(5,2) DEFAULT 0 NOT NULL;",
+        @"ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""ServiceCommissionRates"" text;",
+        @"ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""UserId"" uuid;",
+        @"UPDATE ""StaffMembers"" SET ""ServicePrices"" = '{}' WHERE ""ServicePrices"" IS NULL;",
+        @"UPDATE ""StaffMembers"" SET ""Specialties"" = '[]' WHERE ""Specialties"" IS NULL;",
+        @"UPDATE ""StaffMembers"" SET ""ServiceIds"" = '[]' WHERE ""ServiceIds"" IS NULL;",
+        @"UPDATE ""StaffMembers"" SET ""ServiceCommissionRates"" = '{}' WHERE ""ServiceCommissionRates"" IS NULL;",
+        @"ALTER TABLE IF EXISTS ""Appointments"" ADD COLUMN IF NOT EXISTS ""DelayMinutes"" integer DEFAULT 0 NOT NULL;",
+        @"ALTER TABLE IF EXISTS ""Appointments"" ADD COLUMN IF NOT EXISTS ""CommissionRate"" numeric(5,2) DEFAULT 0 NOT NULL;",
+        @"ALTER TABLE IF EXISTS ""Appointments"" ADD COLUMN IF NOT EXISTS ""CommissionEarned"" numeric(18,2) DEFAULT 0 NOT NULL;",
+        @"CREATE TABLE IF NOT EXISTS ""StaffLeaveRequests"" (
                         ""Id"" uuid NOT NULL PRIMARY KEY,
                         ""StaffMemberId"" uuid NOT NULL,
                         ""LeaveType"" character varying(50) NOT NULL,
@@ -60,11 +46,10 @@ public static class DbSeeder
                         ""AdminComment"" character varying(1000),
                         ""CreatedAt"" timestamp with time zone NOT NULL,
                         ""UpdatedAt"" timestamp with time zone NOT NULL
-                    );
-                    CREATE INDEX IF NOT EXISTS ""IX_StaffLeaveRequests_StaffMemberId_Status"" ON ""StaffLeaveRequests"" (""StaffMemberId"", ""Status"");
-                    CREATE INDEX IF NOT EXISTS ""IX_StaffLeaveRequests_DateRange"" ON ""StaffLeaveRequests"" (""StartDate"", ""EndDate"");
-
-                    CREATE TABLE IF NOT EXISTS ""Salons"" (
+                    );",
+        @"CREATE INDEX IF NOT EXISTS ""IX_StaffLeaveRequests_StaffMemberId_Status"" ON ""StaffLeaveRequests"" (""StaffMemberId"", ""Status"");",
+        @"CREATE INDEX IF NOT EXISTS ""IX_StaffLeaveRequests_DateRange"" ON ""StaffLeaveRequests"" (""StartDate"", ""EndDate"");",
+        @"CREATE TABLE IF NOT EXISTS ""Salons"" (
                         ""Id"" uuid NOT NULL PRIMARY KEY,
                         ""Name"" character varying(100) NOT NULL,
                         ""Slug"" character varying(100) NOT NULL,
@@ -74,15 +59,45 @@ public static class DbSeeder
                         ""IsActive"" boolean NOT NULL,
                         ""CreatedAt"" timestamp with time zone NOT NULL,
                         ""UpdatedAt"" timestamp with time zone NOT NULL
-                    );
-                    CREATE UNIQUE INDEX IF NOT EXISTS ""IX_Salons_Slug"" ON ""Salons"" (""Slug"");
-                ");
+                    );",
+        @"CREATE UNIQUE INDEX IF NOT EXISTS ""IX_Salons_Slug"" ON ""Salons"" (""Slug"");"
+    };
+
+    public static async Task<List<string>> ExecuteEvolutionStatementsAsync(AppDbContext context, Microsoft.Extensions.Logging.ILogger? logger = null)
+    {
+        var logs = new List<string>();
+        if (!context.Database.IsRelational()) return logs;
+
+        foreach (var sql in EvolutionSqls)
+        {
+            try
+            {
+                await context.Database.ExecuteSqlRawAsync(sql);
+                logs.Add($"OK: {sql.Trim()}");
             }
             catch (Exception ex)
             {
-                var logger = serviceProvider.GetService<Microsoft.Extensions.Logging.ILogger<AppDbContext>>();
-                logger?.LogWarning(ex, "Schema evolution check encountered a non-fatal warning: {Message}", ex.Message);
+                var msg = $"FAIL: {sql.Trim()} -> {ex.Message}";
+                logs.Add(msg);
+                logger?.LogWarning(ex, "Schema evolution warning: {Message}", msg);
             }
+        }
+        return logs;
+    }
+
+
+    public static async Task SeedAsync(IServiceProvider serviceProvider)
+    {
+        using var scope = serviceProvider.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        await context.Database.EnsureCreatedAsync();
+
+        // Ensure schema evolution columns and tables exist if database was created prior to recent updates
+        if (context.Database.IsRelational())
+        {
+            var logger = serviceProvider.GetService<Microsoft.Extensions.Logging.ILogger<AppDbContext>>();
+            await ExecuteEvolutionStatementsAsync(context, logger);
         }
 
         var now = DateTime.UtcNow;

@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using BarberSalon.API.Common;
 using BarberSalon.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
@@ -90,4 +91,45 @@ public sealed class HealthController : ControllerBase
 
         return Ok(ApiResponse<HealthStatusDto>.CreateSuccess(healthDto, "Service is healthy."));
     }
+
+    /// <summary>
+    /// Diagnostic endpoint to inspect database schema evolution and table status.
+    /// </summary>
+    [HttpGet("health/diag")]
+    [HttpGet("api/v1/health/diag")]
+    public async Task<IActionResult> GetDiagnostic([FromQuery] bool? run, CancellationToken cancellationToken = default)
+    {
+        var result = new Dictionary<string, object?>();
+
+        if (run == true)
+        {
+            var logs = await DbSeeder.ExecuteEvolutionStatementsAsync(_dbContext);
+            result["MigrationLogs"] = logs;
+        }
+
+        try
+        {
+            var staffCount = await _dbContext.StaffMembers.CountAsync(cancellationToken);
+            var firstStaff = await _dbContext.StaffMembers.Select(s => new { s.Id, s.FullName, s.Slug, s.DefaultCommissionRate }).FirstOrDefaultAsync(cancellationToken);
+            result["StaffMembers"] = new { Status = "OK", Count = staffCount, First = firstStaff };
+        }
+        catch (Exception ex)
+        {
+            result["StaffMembers"] = new { Status = "ERROR", Message = ex.Message, Inner = ex.InnerException?.Message };
+        }
+
+        try
+        {
+            var svcCount = await _dbContext.SalonServices.CountAsync(cancellationToken);
+            var firstSvc = await _dbContext.SalonServices.Select(s => new { s.Id, s.Name, s.Price }).FirstOrDefaultAsync(cancellationToken);
+            result["SalonServices"] = new { Status = "OK", Count = svcCount, First = firstSvc };
+        }
+        catch (Exception ex)
+        {
+            result["SalonServices"] = new { Status = "ERROR", Message = ex.Message, Inner = ex.InnerException?.Message };
+        }
+
+        return Ok(ApiResponse<Dictionary<string, object?>>.CreateSuccess(result, "Diagnostics completed."));
+    }
+
 }
