@@ -579,4 +579,30 @@ public class BookingServiceCreateAppointmentTests
         await _appointmentRepository.Received(1).AddAsync(Arg.Is<Appointment>(a =>
             a.Price == 220000m), Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public async Task CreateAppointmentAsync_WhenEndTimeExceedsOperatingHours_ThrowsValidationException()
+    {
+        // Service is 120 minutes
+        var longService = SalonService.Create("رنگ و لایت", "توضیحات", 120, 500000m, "Color");
+        _salonServiceRepository.GetByIdAsync(longService.Id, Arg.Any<CancellationToken>()).Returns(longService);
+        var staffWithService = StaffMember.Create("سارا", "sara", "09129998877", "", "Colorist", 4, serviceIds: new List<Guid> { longService.Id });
+        _staffRepository.GetByIdAsync(staffWithService.Id, Arg.Any<CancellationToken>()).Returns(staffWithService);
+        _appointmentRepository.GetByStaffAndDateAsync(Arg.Any<Guid>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>())
+            .Returns(new List<Appointment>());
+
+        // Booking at 17:00 with 120min duration ends at 19:00 (> OperatingEnd 18:00)
+        var request = new CreateAppointmentRequest(
+            _customer.Id,
+            staffWithService.Id,
+            longService.Id,
+            _validDateStr,
+            "17:00",
+            "سرویس طولانی");
+
+        var act = () => _service.CreateAppointmentAsync(request);
+
+        await act.Should().ThrowAsync<ValidationException>()
+            .WithMessage("*exceed*");
+    }
 }

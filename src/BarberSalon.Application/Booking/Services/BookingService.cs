@@ -169,6 +169,11 @@ public sealed class BookingService
 
         var duration = service.DurationMinutes > 0 ? service.DurationMinutes : 30;
         var endTime = startTime.AddMinutes(duration);
+
+        if (endTime > OperatingEnd)
+        {
+            throw new ValidationException($"Appointment end time ({endTime:HH:mm}) exceeds salon operating hours ({OperatingEnd:HH:mm}).");
+        }
         var timeSlot = TimeSlot.Create(date, startTime, endTime);
 
         var existingStaffAppointments = await _appointmentRepository.GetByStaffAndDateAsync(staff.Id, date, cancellationToken);
@@ -364,6 +369,11 @@ public sealed class BookingService
 
         var duration = service.DurationMinutes > 0 ? service.DurationMinutes : 30;
         var endTime = startTime.AddMinutes(duration);
+
+        if (endTime > OperatingEnd)
+        {
+            throw new ValidationException($"Appointment end time ({endTime:HH:mm}) exceeds salon operating hours ({OperatingEnd:HH:mm}).");
+        }
         var timeSlot = TimeSlot.Create(date, startTime, endTime);
 
         var existingStaffAppointments = await _appointmentRepository.GetByStaffAndDateAsync(staff.Id, date, cancellationToken);
