@@ -149,6 +149,23 @@ public class BookingServiceTests
     }
 
     [Fact]
+    public async Task GetAvailableTimeSlotsAsync_WithServiceDuration_MarksSlotsExceedingClosingTimeUnavailable()
+    {
+        var staff = StaffMember.Create("Ali", "ali", "09121112233", "", "Barber", 5);
+        _staffRepository.GetByIdAsync(staff.Id, Arg.Any<CancellationToken>()).Returns(staff);
+        _appointmentRepository.GetByStaffAndDateAsync(staff.Id, _futureDate, Arg.Any<CancellationToken>())
+            .Returns(new List<Appointment>());
+
+        var result = await _service.GetAvailableTimeSlotsAsync("2026-09-15", staff.Id, durationMinutes: 120);
+
+        result.Single(s => s.Time == "16:00").Available.Should().BeTrue();
+        result.Single(s => s.Time == "16:30").Available.Should().BeTrue(); // 16:30 + 120m = 18:30 fits operating closing
+        result.Single(s => s.Time == "17:00").Available.Should().BeFalse(); // 17:00 + 120m = 19:00 exceeds
+        result.Single(s => s.Time == "17:30").Available.Should().BeFalse();
+        result.Single(s => s.Time == "18:00").Available.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task GetAvailableTimeSlotsAsync_WithNonExistentStaffId_ThrowsNotFoundException()
     {
         var missingStaffId = Guid.NewGuid();

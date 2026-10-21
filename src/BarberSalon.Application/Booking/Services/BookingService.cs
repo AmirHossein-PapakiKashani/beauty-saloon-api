@@ -23,6 +23,7 @@ public sealed class BookingService
 {
     private static readonly TimeOnly OperatingStart = new(9, 0);
     private static readonly TimeOnly OperatingEnd = new(18, 0);
+    private static readonly TimeOnly OperatingClosing = OperatingEnd.AddMinutes(SlotIntervalMinutes);
     private const int SlotIntervalMinutes = 30;
 
     private readonly IAppointmentRepository _appointmentRepository;
@@ -170,9 +171,9 @@ public sealed class BookingService
         var duration = service.DurationMinutes > 0 ? service.DurationMinutes : 30;
         var endTime = startTime.AddMinutes(duration);
 
-        if (endTime > OperatingEnd)
+        if (endTime > OperatingClosing)
         {
-            throw new ValidationException($"Appointment end time ({endTime:HH:mm}) exceeds salon operating hours ({OperatingEnd:HH:mm}).");
+            throw new ValidationException($"Appointment end time ({endTime:HH:mm}) exceeds salon operating hours ({OperatingClosing:HH:mm}).");
         }
         var timeSlot = TimeSlot.Create(date, startTime, endTime);
 
@@ -370,9 +371,9 @@ public sealed class BookingService
         var duration = service.DurationMinutes > 0 ? service.DurationMinutes : 30;
         var endTime = startTime.AddMinutes(duration);
 
-        if (endTime > OperatingEnd)
+        if (endTime > OperatingClosing)
         {
-            throw new ValidationException($"Appointment end time ({endTime:HH:mm}) exceeds salon operating hours ({OperatingEnd:HH:mm}).");
+            throw new ValidationException($"Appointment end time ({endTime:HH:mm}) exceeds salon operating hours ({OperatingClosing:HH:mm}).");
         }
         var timeSlot = TimeSlot.Create(date, startTime, endTime);
 
@@ -737,6 +738,7 @@ public sealed class BookingService
     public async Task<List<TimeSlotDto>> GetAvailableTimeSlotsAsync(
         string dateString,
         Guid? staffId = null,
+        int? durationMinutes = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(dateString))
@@ -749,7 +751,7 @@ public sealed class BookingService
             throw new ValidationException($"Invalid date format '{dateString}'. Expected yyyy-MM-dd format.");
         }
 
-        return await GetAvailableTimeSlotsAsync(date, staffId, cancellationToken);
+        return await GetAvailableTimeSlotsAsync(date, staffId, durationMinutes, cancellationToken);
     }
 
     /// <summary>
@@ -757,6 +759,7 @@ public sealed class BookingService
     /// </summary>
     /// <param name="date">The requested booking date.</param>
     /// <param name="staffId">Optional staff member identifier. If omitted, checks salon-wide availability.</param>
+    /// <param name="durationMinutes">Optional service duration in minutes to verify slot capacity.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A list of <see cref="TimeSlotDto"/> representing all daily slots and their availability.</returns>
     /// <exception cref="ValidationException">Thrown when the date is in the past.</exception>
@@ -764,6 +767,7 @@ public sealed class BookingService
     public async Task<List<TimeSlotDto>> GetAvailableTimeSlotsAsync(
         DateOnly date,
         Guid? staffId = null,
+        int? durationMinutes = null,
         CancellationToken cancellationToken = default)
     {
         var today = DateOnly.FromDateTime(_clock.UtcNow);
@@ -775,6 +779,7 @@ public sealed class BookingService
         cancellationToken.ThrowIfCancellationRequested();
 
         var dailySlotTimes = GenerateDailySlotTimes();
+        var requiredDuration = durationMinutes.HasValue && durationMinutes.Value > 0 ? durationMinutes.Value : SlotIntervalMinutes;
 
         if (staffId.HasValue)
         {
@@ -794,10 +799,24 @@ public sealed class BookingService
             var result = new List<TimeSlotDto>(dailySlotTimes.Count);
             foreach (var slotTime in dailySlotTimes)
             {
+                var slotEndTime = slotTime.AddMinutes(requiredDuration);
+                var exceedsOperating = slotEndTime > OperatingClosing;
+
                 var slotDateTime = date.ToDateTime(slotTime, DateTimeKind.Utc);
-                var isBlockedByAppointment = staffAppointments.Any(a => a.BlocksSlot(date, slotTime));
-                var isBlockedByLeave = approvedLeaves.Any(l => l.StartDate <= slotDateTime && l.EndDate > slotDateTime);
-                result.Add(new TimeSlotDto(slotTime.ToString("HH:mm"), !isBlockedByAppointment && !isBlockedByLeave));
+                var slotEndDateTime = date.ToDateTime(exceedsOperating ? OperatingClosing : slotEndTime, DateTimeKind.Utc);
+
+                var isBlockedByAppointment = false;
+                if (!exceedsOperating)
+                {
+                    var candidateSlot = TimeSlot.Create(date, slotTime, slotEndTime);
+                    isBlockedByAppointment = staffAppointments.Any(a =>
+                        a.Status != AppointmentStatus.Cancelled &&
+                        a.Status != AppointmentStatus.NoShow &&
+                        a.TimeSlot.OverlapsWith(candidateSlot));
+                }
+
+                var isBlockedByLeave = approvedLeaves.Any(l => l.StartDate < slotEndDateTime && l.EndDate > slotDateTime);
+                result.Add(new TimeSlotDto(slotTime.ToString("HH:mm"), !exceedsOperating && !isBlockedByAppointment && !isBlockedByLeave));
             }
 
             return result;
@@ -831,12 +850,26 @@ public sealed class BookingService
             var result = new List<TimeSlotDto>(dailySlotTimes.Count);
             foreach (var slotTime in dailySlotTimes)
             {
+                var slotEndTime = slotTime.AddMinutes(requiredDuration);
+                var exceedsOperating = slotEndTime > OperatingClosing;
+
+                if (exceedsOperating)
+                {
+                    result.Add(new TimeSlotDto(slotTime.ToString("HH:mm"), false));
+                    continue;
+                }
+
                 var slotDateTime = date.ToDateTime(slotTime, DateTimeKind.Utc);
+                var slotEndDateTime = date.ToDateTime(slotEndTime, DateTimeKind.Utc);
+                var candidateSlot = TimeSlot.Create(date, slotTime, slotEndTime);
                 var busyStaffIds = new HashSet<Guid>();
 
                 foreach (var a in salonAppointments)
                 {
-                    if (activeStaffIds.Contains(a.StaffId) && a.BlocksSlot(date, slotTime))
+                    if (activeStaffIds.Contains(a.StaffId) &&
+                        a.Status != AppointmentStatus.Cancelled &&
+                        a.Status != AppointmentStatus.NoShow &&
+                        a.TimeSlot.OverlapsWith(candidateSlot))
                     {
                         busyStaffIds.Add(a.StaffId);
                     }
@@ -844,7 +877,7 @@ public sealed class BookingService
 
                 foreach (var l in allApprovedLeaves)
                 {
-                    if (l.StartDate <= slotDateTime && l.EndDate > slotDateTime)
+                    if (l.StartDate < slotEndDateTime && l.EndDate > slotDateTime)
                     {
                         busyStaffIds.Add(l.StaffMemberId);
                     }

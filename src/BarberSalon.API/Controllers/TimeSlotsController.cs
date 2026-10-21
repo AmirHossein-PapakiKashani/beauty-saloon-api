@@ -43,11 +43,12 @@ public sealed class TimeSlotsController : ControllerBase
     public async Task<IActionResult> GetAvailableTimeSlots(
         [FromQuery] string? date,
         [FromQuery] Guid? staffId = null,
+        [FromQuery] int? duration = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
-            var slots = await _bookingService.GetAvailableTimeSlotsAsync(date ?? string.Empty, staffId, cancellationToken);
+            var slots = await _bookingService.GetAvailableTimeSlotsAsync(date ?? string.Empty, staffId, duration, cancellationToken);
             return Ok(ApiResponse<List<TimeSlotDto>>.CreateSuccess(slots, "Available time slots retrieved successfully."));
         }
         catch (ValidationException ex)
