@@ -157,18 +157,28 @@ public sealed class BookingService
             throw new NotFoundException(nameof(StaffMember), request.StaffId);
         }
 
-        var service = await _salonServiceRepository.GetByIdAsync(request.ServiceId, cancellationToken);
-        if (service == null || !service.IsActive)
+        var requestedServiceIds = request.ServiceIds != null && request.ServiceIds.Count > 0
+            ? request.ServiceIds.Distinct().ToList()
+            : new List<Guid> { request.ServiceId };
+
+        var services = new List<SalonService>();
+        foreach (var sid in requestedServiceIds)
         {
-            throw new NotFoundException(nameof(SalonService), request.ServiceId);
+            var s = await _salonServiceRepository.GetByIdAsync(sid, cancellationToken);
+            if (s == null || !s.IsActive)
+            {
+                throw new NotFoundException(nameof(SalonService), sid);
+            }
+
+            if (staff.ServiceIds.Count > 0 && !staff.ServiceIds.Contains(s.Id))
+            {
+                throw new ValidationException($"Staff member '{staff.FullName}' does not perform the selected service '{s.Name}'.");
+            }
+
+            services.Add(s);
         }
 
-        if (staff.ServiceIds.Count > 0 && !staff.ServiceIds.Contains(service.Id))
-        {
-            throw new ValidationException($"Staff member '{staff.FullName}' does not perform the selected service '{service.Name}'.");
-        }
-
-        var duration = service.DurationMinutes > 0 ? service.DurationMinutes : 30;
+        var duration = services.Sum(s => s.DurationMinutes > 0 ? s.DurationMinutes : 30);
         var endTime = startTime.AddMinutes(duration);
 
         if (endTime > OperatingClosing)
@@ -188,12 +198,14 @@ public sealed class BookingService
             throw new ValidationException("The selected time slot is already booked for this staff member.");
         }
 
-        var appointmentPrice = staff.GetServicePrice(service.Id, service.Price);
+        var appointmentPrice = services.Sum(s => staff.GetServicePrice(s.Id, s.Price));
+        var primaryService = services[0];
+        var serviceDisplayName = string.Join(" + ", services.Select(s => s.Name));
 
         var appointment = Appointment.Create(
             user.Id,
             staff.Id,
-            service.Id,
+            primaryService.Id,
             timeSlot,
             appointmentPrice,
             request.Notes);
@@ -202,7 +214,7 @@ public sealed class BookingService
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         var bookingCode = GenerateBookingCode();
-        var appointmentDto = MapToDto(appointment, user.FullName, staff.FullName, service.Name);
+        var appointmentDto = MapToDto(appointment, user.FullName, staff.FullName, serviceDisplayName);
 
         return new CreateAppointmentResponse(appointmentDto, bookingCode);
     }

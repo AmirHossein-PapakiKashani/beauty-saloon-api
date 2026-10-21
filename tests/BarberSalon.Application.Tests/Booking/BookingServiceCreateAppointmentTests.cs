@@ -605,4 +605,107 @@ public class BookingServiceCreateAppointmentTests
         await act.Should().ThrowAsync<ValidationException>()
             .WithMessage("*exceed*");
     }
+
+    [Fact]
+    public async Task CreateAppointmentAsync_WhenMultipleServicesRequested_AggregatesDurationAndPrice()
+    {
+        // Arrange
+        var service2 = SalonService.Create("اصلاح ریش", "اصلاح با تیغ", 45, 120000m, "Beard");
+        _salonServiceRepository.GetByIdAsync(service2.Id, Arg.Any<CancellationToken>()).Returns(service2);
+
+        var staffWithBoth = StaffMember.Create(
+            "آقای کریمی",
+            "karimi-multi",
+            "09123334499",
+            "آرایشگر ماهر",
+            "Barber",
+            5,
+            serviceIds: new List<Guid> { _salonService.Id, service2.Id });
+        _staffRepository.GetByIdAsync(staffWithBoth.Id, Arg.Any<CancellationToken>()).Returns(staffWithBoth);
+        _appointmentRepository.GetByStaffAndDateAsync(staffWithBoth.Id, Arg.Any<DateOnly>(), Arg.Any<CancellationToken>())
+            .Returns(new List<Appointment>());
+
+        var request = new CreateAppointmentRequest(
+            _customer.Id,
+            staffWithBoth.Id,
+            _salonService.Id,
+            _validDateStr,
+            "10:00",
+            "چند سرویس",
+            new List<Guid> { _salonService.Id, service2.Id });
+
+        // Act
+        var response = await _service.CreateAppointmentAsync(request);
+
+        // Assert
+        response.Appointment.Price.Should().Be(270000m); // 150000 + 120000
+        response.Appointment.ServiceName.Should().Be("کوتاهی مو + اصلاح ریش");
+        await _appointmentRepository.Received(1).AddAsync(Arg.Is<Appointment>(a =>
+            a.Price == 270000m &&
+            a.TimeSlot.StartTime == new TimeOnly(10, 0) &&
+            a.TimeSlot.EndTime == new TimeOnly(11, 15)), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task CreateAppointmentAsync_WhenMultiServiceEndTimeExceedsOperatingHours_ThrowsValidationException()
+    {
+        // Arrange
+        var service2 = SalonService.Create("رنگ مو", "رنگ کامل", 60, 300000m, "Color");
+        _salonService.Update(_salonService.Name, _salonService.Description, 60, _salonService.Price, _salonService.Category);
+        _salonServiceRepository.GetByIdAsync(service2.Id, Arg.Any<CancellationToken>()).Returns(service2);
+
+        var staffWithBoth = StaffMember.Create(
+            "سارا",
+            "sara-multi",
+            "09129990011",
+            "استایلیست",
+            "Colorist",
+            5,
+            serviceIds: new List<Guid> { _salonService.Id, service2.Id });
+        _staffRepository.GetByIdAsync(staffWithBoth.Id, Arg.Any<CancellationToken>()).Returns(staffWithBoth);
+        _appointmentRepository.GetByStaffAndDateAsync(staffWithBoth.Id, Arg.Any<DateOnly>(), Arg.Any<CancellationToken>())
+            .Returns(new List<Appointment>());
+
+        // 60min + 60min = 120min. Starting at 17:00 ends at 19:00 (> 18:30)
+        var request = new CreateAppointmentRequest(
+            _customer.Id,
+            staffWithBoth.Id,
+            _salonService.Id,
+            _validDateStr,
+            "17:00",
+            "چند سرویس طولانی",
+            new List<Guid> { _salonService.Id, service2.Id });
+
+        // Act
+        var act = () => _service.CreateAppointmentAsync(request);
+
+        // Assert
+        await act.Should().ThrowAsync<ValidationException>()
+            .WithMessage("*exceed*");
+    }
+
+    [Fact]
+    public async Task CreateAppointmentAsync_WhenStaffDoesNotPerformAllServicesInMultiBooking_ThrowsValidationException()
+    {
+        // Arrange
+        var service2 = SalonService.Create("کراتینه", "صافی", 120, 900000m, "HairCare");
+        _salonServiceRepository.GetByIdAsync(service2.Id, Arg.Any<CancellationToken>()).Returns(service2);
+
+        // Staff only has _salonService.Id, NOT service2.Id
+        var request = new CreateAppointmentRequest(
+            _customer.Id,
+            _staff.Id,
+            _salonService.Id,
+            _validDateStr,
+            "10:00",
+            "خدمت غیرمجاز",
+            new List<Guid> { _salonService.Id, service2.Id });
+
+        // Act
+        var act = () => _service.CreateAppointmentAsync(request);
+
+        // Assert
+        await act.Should().ThrowAsync<ValidationException>()
+            .WithMessage("*does not perform*");
+    }
 }

@@ -9,5 +9,6 @@ public sealed record CreateAppointmentRequest(
     Guid ServiceId,
     string Date,
     string Time,
-    string? Notes = null
+    string? Notes = null,
+    IReadOnlyList<Guid>? ServiceIds = null
 );
