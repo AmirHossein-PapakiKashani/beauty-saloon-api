@@ -13,6 +13,9 @@ public interface ICustomerRepository
     /// <returns>The customer entity or null.</returns>
     Task<Customer?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
 
+    /// <summary>Returns the customer profile linked to a user account.</summary>
+    Task<Customer?> GetByUserIdAsync(Guid userId, CancellationToken cancellationToken = default);
+
     /// <summary>Returns a customer by their normalized phone number, or null if not found.</summary>
     /// <param name="phoneNumber">The phone number.</param>
     /// <param name="cancellationToken">Cancellation token.</param>

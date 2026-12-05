@@ -1,4 +1,5 @@
 using BarberSalon.Application.Admin.Services;
+using BarberSalon.API.Authentication;
 using BarberSalon.Application.Auth.Services;
 using BarberSalon.Application.BeautyProfile.Services;
 using BarberSalon.Application.Booking.Services;
@@ -73,11 +74,14 @@ public static class DependencyInjection
         services.AddScoped<WaitlistService>();
         services.AddScoped<PlatformAdminService>();
 
+        services.AddDataProtection();
+        services.AddSingleton<ReminderAdminSession>();
         services.AddAuthentication("Bearer")
             .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, BarberSalon.API.Authentication.TokenAuthenticationHandler>("Bearer", null);
 
         services.AddAuthorization(options =>
         {
+            options.AddPolicy(ReminderAdminSession.Policy, policy => policy.RequireClaim(ReminderAdminSession.Claim, "true"));
             options.AddPolicy("AdminOnly", policy => policy.RequireRole(BarberSalon.Domain.Auth.Enums.UserRole.Admin.ToString(), BarberSalon.Domain.Auth.Enums.UserRole.SuperAdmin.ToString()));
             options.AddPolicy("StaffOnly", policy => policy.RequireRole(BarberSalon.Domain.Auth.Enums.UserRole.Staff.ToString()));
             options.AddPolicy("StaffOrAdmin", policy => policy.RequireRole(BarberSalon.Domain.Auth.Enums.UserRole.Staff.ToString(), BarberSalon.Domain.Auth.Enums.UserRole.Admin.ToString(), BarberSalon.Domain.Auth.Enums.UserRole.SuperAdmin.ToString()));

@@ -10,6 +10,7 @@ using BarberSalon.Domain.Reviews.Entities;
 using BarberSalon.Domain.SalonServices.Entities;
 using BarberSalon.Domain.Staff.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -22,6 +23,49 @@ public static class DbSeeder
 {
     public static readonly string[] EvolutionSqls = new[]
     {
+        """
+        ALTER TABLE "Appointments" ADD COLUMN IF NOT EXISTS "BookedServicePrices" numeric[] NOT NULL DEFAULT '{}';
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS "ReminderDeliveries" (
+            "Id" varchar(110) NOT NULL CONSTRAINT "PK_ReminderDeliveries" PRIMARY KEY,
+            "Status" varchar(12) NOT NULL
+        );
+        """,
+        """
+        CREATE OR REPLACE FUNCTION guard_appointment_overlap() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW."Status" IN ('Cancelled', 'NoShow') THEN
+                RETURN NEW;
+            END IF;
+
+            IF TG_OP = 'UPDATE' THEN
+                IF OLD."Status" NOT IN ('Cancelled', 'NoShow') AND
+                    (OLD."StaffId", OLD."Date", OLD."StartTime", OLD."EndTime") =
+                    (NEW."StaffId", NEW."Date", NEW."StartTime", NEW."EndTime") THEN
+                    RETURN NEW;
+                END IF;
+            END IF;
+
+            PERFORM pg_advisory_xact_lock(hashtextextended(NEW."StaffId"::text || ':' || (NEW."Date" - DATE '2000-01-01')::text, 0));
+            IF EXISTS (
+                SELECT 1 FROM "Appointments" a
+                WHERE a."StaffId" = NEW."StaffId" AND a."Date" = NEW."Date"
+                  AND a."Id" <> NEW."Id" AND a."Status" NOT IN ('Cancelled', 'NoShow')
+                  AND a."StartTime" < NEW."EndTime" AND NEW."StartTime" < a."EndTime"
+            ) THEN
+                RAISE EXCEPTION 'The selected time slot is already booked for this staff member.'
+                    USING ERRCODE = '23P01', CONSTRAINT = 'appointment_no_overlap';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+
+        CREATE OR REPLACE TRIGGER appointment_no_overlap
+        BEFORE INSERT OR UPDATE OF "StaffId", "Date", "StartTime", "EndTime", "Status" ON "Appointments"
+        FOR EACH ROW EXECUTE FUNCTION guard_appointment_overlap();
+        """,
         @"ALTER TABLE IF EXISTS ""Users"" ADD COLUMN IF NOT EXISTS ""LastActiveAt"" timestamp with time zone;",
         @"ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""ServicePrices"" text;",
         @"ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""AvatarUrl"" character varying(500);",
@@ -35,6 +79,7 @@ public static class DbSeeder
         @"ALTER TABLE IF EXISTS ""Appointments"" ADD COLUMN IF NOT EXISTS ""DelayMinutes"" integer DEFAULT 0 NOT NULL;",
         @"ALTER TABLE IF EXISTS ""Appointments"" ADD COLUMN IF NOT EXISTS ""CommissionRate"" numeric(5,2) DEFAULT 0 NOT NULL;",
         @"ALTER TABLE IF EXISTS ""Appointments"" ADD COLUMN IF NOT EXISTS ""CommissionEarned"" numeric(18,2) DEFAULT 0 NOT NULL;",
+        @"ALTER TABLE IF EXISTS ""Appointments"" ADD COLUMN IF NOT EXISTS ""AdditionalServiceIds"" uuid[] DEFAULT '{}' NOT NULL;",
         @"CREATE TABLE IF NOT EXISTS ""StaffLeaveRequests"" (
                         ""Id"" uuid NOT NULL PRIMARY KEY,
                         ""StaffMemberId"" uuid NOT NULL,
@@ -63,28 +108,66 @@ public static class DbSeeder
         @"CREATE UNIQUE INDEX IF NOT EXISTS ""IX_Salons_Slug"" ON ""Salons"" (""Slug"");"
     };
 
-    public static async Task<List<string>> ExecuteEvolutionStatementsAsync(AppDbContext context, Microsoft.Extensions.Logging.ILogger? logger = null)
+    public static async Task<List<string>> ExecuteEvolutionStatementsAsync(AppDbContext context,
+        ILogger? logger = null, CancellationToken cancellationToken = default)
     {
         var logs = new List<string>();
-        if (!context.Database.IsRelational()) return logs;
+        if (!context.Database.IsNpgsql()) return logs;
 
-        foreach (var sql in EvolutionSqls)
+        // Serialize startup DDL across application instances while keeping statements independently committed.
+        const string lockKey = "hashtextextended('BarberSalon schema evolution', 0)";
+        await context.Database.OpenConnectionAsync(cancellationToken);
+        try
+        {
+            await context.Database.ExecuteSqlRawAsync($"SELECT pg_advisory_lock({lockKey});", cancellationToken);
+            foreach (var sql in EvolutionSqls)
+            {
+                try
+                {
+                    // EF Core treats braces as parameter placeholders, even inside SQL literals.
+                    var escapedSql = sql.Replace("{", "{{").Replace("}", "}}");
+                    await context.Database.ExecuteSqlRawAsync(escapedSql, cancellationToken);
+                    logs.Add($"OK: {sql.Trim()}");
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    var msg = $"FAIL: {sql.Trim()} -> {ex.Message}";
+                    logs.Add(msg);
+                    logger?.LogWarning(ex, "Schema evolution warning: {Message}", msg);
+                }
+            }
+        }
+        finally
         {
             try
             {
-                await context.Database.ExecuteSqlRawAsync(sql);
-                logs.Add($"OK: {sql.Trim()}");
+                await context.Database.ExecuteSqlRawAsync($"SELECT pg_advisory_unlock({lockKey});", CancellationToken.None);
             }
-            catch (Exception ex)
+            finally
             {
-                var msg = $"FAIL: {sql.Trim()} -> {ex.Message}";
-                logs.Add(msg);
-                logger?.LogWarning(ex, "Schema evolution warning: {Message}", msg);
+                await context.Database.CloseConnectionAsync();
             }
         }
         return logs;
     }
 
+
+    /// <summary>
+    /// Ensures the database schema is created and applies idempotent schema evolution statements without seeding any data.
+    /// </summary>
+    public static async Task InitializeSchemaAsync(IServiceProvider serviceProvider)
+    {
+        using var scope = serviceProvider.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        await context.Database.EnsureCreatedAsync();
+
+        if (context.Database.IsRelational())
+        {
+            var logger = scope.ServiceProvider.GetService<ILogger<AppDbContext>>();
+            await ExecuteEvolutionStatementsAsync(context, logger);
+        }
+    }
 
     public static async Task SeedAsync(IServiceProvider serviceProvider)
     {
@@ -102,7 +185,7 @@ public static class DbSeeder
 
         var now = DateTime.UtcNow;
 
-        // 1. Seed Test Users idempotently
+        // 1. Seed Test Users idempotently (Admin, Demo, VIP, Staff) for OTP authentication
         var adminUser = await context.Users.FirstOrDefaultAsync(u => u.PhoneNumber == "09120000000");
         if (adminUser == null)
         {
@@ -133,8 +216,7 @@ public static class DbSeeder
 
         await context.SaveChangesAsync();
 
-
-        // 2. Seed Customer Entities idempotently
+        // 2. Seed Customer Entities for test accounts idempotently
         var customer1 = await context.Customers.FirstOrDefaultAsync(c => c.PhoneNumber == "09121234567");
         if (customer1 == null)
         {
@@ -167,7 +249,24 @@ public static class DbSeeder
 
         await context.SaveChangesAsync();
 
-        // 4. Seed Core Salon Data (Services, Staff, Appointments, Reviews, Portfolio, Reminders, Loyalty) if services do not exist
+        // 4. Core salon seed data (services, staff, appointments, reviews, portfolio, etc.) is EMPTY by default.
+        // This prevents dummy demo data from being populated for all users.
+        // It is only populated if explicitly opted in via configuration (SeedDemoData: true).
+        var configuration = scope.ServiceProvider.GetService<IConfiguration>();
+        var seedDemoData = configuration?.GetValue<bool>("SeedDemoData") ?? false;
+        if (seedDemoData)
+        {
+            await SeedDemoDataAsync(context, now, customer2, staffUser1);
+        }
+    }
+
+    /// <summary>
+    /// Seeds optional demo salon data (services, staff, sample appointments, reviews, portfolio).
+    /// Only invoked when SeedDemoData is explicitly enabled in configuration.
+    /// </summary>
+    public static async Task SeedDemoDataAsync(AppDbContext context, DateTime now, Customer customer2, User staffUser1)
+    {
+        // Core Salon Data (Services, Staff, Appointments, Reviews, Portfolio, Reminders, Loyalty) if services do not exist
         if (!await context.SalonServices.AnyAsync())
         {
             // Services

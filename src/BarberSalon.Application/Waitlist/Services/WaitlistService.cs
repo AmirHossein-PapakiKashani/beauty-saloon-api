@@ -23,8 +23,12 @@ public sealed class WaitlistService(
         string? date = null,
         CancellationToken ct = default)
     {
-        var list = await waitlistRepository.GetAllAsync(status, staffId, date, ct);
-        return list.Select(Map).ToList();
+        var list = await waitlistRepository.GetAllAsync(status, staffId, date?.Trim(), ct);
+        return MapWithWaitingPositions(list)
+            .OrderBy(entry => entry.QueuePosition)
+            .ThenBy(entry => entry.CreatedAt, StringComparer.Ordinal)
+            .ThenBy(entry => entry.Id)
+            .ToList();
     }
 
     public async Task<WaitlistEntryDto> JoinAsync(JoinWaitlistRequest req, CancellationToken ct = default)
@@ -64,9 +68,6 @@ public sealed class WaitlistService(
             serviceName = service?.Name ?? "";
         }
 
-        var count = await waitlistRepository.GetCountForSlotAsync(req.StaffId, req.Date, req.Time, ct);
-        var queuePosition = count + 1;
-
         var entry = WaitlistEntry.Create(
             req.CustomerId,
             customerName ?? "مشتری گرامی",
@@ -76,19 +77,23 @@ public sealed class WaitlistService(
             req.ServiceId,
             serviceName,
             req.Date,
-            req.Time,
-            queuePosition);
+            req.Time);
 
         await waitlistRepository.AddAsync(entry, ct);
         await unitOfWork.SaveChangesAsync(ct);
 
-        return Map(entry);
+        return Map(entry, await GetWaitingPositionAsync(entry, ct));
     }
 
     public async Task<WaitlistEntryDto?> NotifyAsync(Guid id, CancellationToken ct = default)
     {
         var entry = await waitlistRepository.GetByIdAsync(id, ct);
         if (entry is null) return null;
+
+        if (entry.Status == "waiting")
+        {
+            entry.SetQueuePosition(await GetWaitingPositionAsync(entry, ct));
+        }
 
         entry.Notify();
         await unitOfWork.SaveChangesAsync(ct);
@@ -111,6 +116,11 @@ public sealed class WaitlistService(
         var entry = await waitlistRepository.GetByIdAsync(id, ct);
         if (entry is null) return null;
 
+        if (entry.Status == "waiting")
+        {
+            entry.SetQueuePosition(await GetWaitingPositionAsync(entry, ct));
+        }
+
         entry.Claim();
         await unitOfWork.SaveChangesAsync(ct);
 
@@ -120,14 +130,32 @@ public sealed class WaitlistService(
     public async Task<List<WaitlistEntryDto>> GetCustomerNotificationsAsync(Guid customerId, CancellationToken ct = default)
     {
         var all = await waitlistRepository.GetAllAsync(null, null, null, ct);
-        return all
+        return MapWithWaitingPositions(all)
             .Where(e => e.CustomerId == customerId)
-            .OrderByDescending(e => e.CreatedAt)
-            .Select(Map)
+            .OrderByDescending(e => e.CreatedAt, StringComparer.Ordinal)
             .ToList();
     }
 
-    private static WaitlistEntryDto Map(WaitlistEntry w) => new(
+    private async Task<int> GetWaitingPositionAsync(WaitlistEntry entry, CancellationToken ct = default)
+    {
+        var waiting = await waitlistRepository.GetWaitingForSlotAsync(entry.StaffId, entry.Date, entry.Time, ct);
+        return OrderByArrival(waiting).TakeWhile(w => w.Id != entry.Id).Count() + 1;
+    }
+
+    private static IOrderedEnumerable<WaitlistEntry> OrderByArrival(IEnumerable<WaitlistEntry> entries)
+        => entries.OrderBy(entry => entry.CreatedAt).ThenBy(entry => entry.Id);
+
+    private static IEnumerable<WaitlistEntryDto> MapWithWaitingPositions(List<WaitlistEntry> entries)
+    {
+        var positions = entries.Where(entry => entry.Status == "waiting")
+            .GroupBy(entry => (entry.StaffId, entry.Date, entry.Time))
+            .SelectMany(group => OrderByArrival(group).Select((entry, index) => (entry.Id, Position: index + 1)))
+            .ToDictionary(entry => entry.Id, entry => entry.Position);
+
+        return entries.Select(entry => Map(entry, positions.GetValueOrDefault(entry.Id, entry.QueuePosition)));
+    }
+
+    private static WaitlistEntryDto Map(WaitlistEntry w, int? queuePosition = null) => new(
         w.Id,
         w.CustomerId,
         w.CustomerName,
@@ -139,7 +167,7 @@ public sealed class WaitlistService(
         w.Date,
         w.Time,
         w.Status,
-        w.QueuePosition,
+        queuePosition ?? w.QueuePosition,
         w.NotifiedAt?.ToString("O"),
         w.CreatedAt.ToString("O"),
         w.UpdatedAt.ToString("O"));

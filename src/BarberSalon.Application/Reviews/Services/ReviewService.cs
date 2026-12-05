@@ -1,4 +1,6 @@
 using BarberSalon.Application.Auth.Interfaces;
+using BarberSalon.Application.Booking.Interfaces;
+using BarberSalon.Application.Common.Exceptions;
 using BarberSalon.Application.Common.Interfaces;
 using BarberSalon.Application.Customers.Interfaces;
 using BarberSalon.Application.Reviews.DTOs;
@@ -6,6 +8,8 @@ using BarberSalon.Application.Reviews.Interfaces;
 using BarberSalon.Application.SalonServices.Interfaces;
 using BarberSalon.Application.Staff.Interfaces;
 using BarberSalon.Domain.Reviews.Entities;
+using BarberSalon.Domain.Booking.Entities;
+using BarberSalon.Domain.Booking.Enums;
 
 namespace BarberSalon.Application.Reviews.Services;
 
@@ -15,7 +19,8 @@ public sealed class ReviewService(
     ICustomerRepository customerRepository,
     IStaffRepository staffRepository,
     ISalonServiceRepository salonServiceRepository,
-    IUserRepository userRepository)
+    IUserRepository userRepository,
+    IAppointmentRepository appointmentRepository)
 {
     public async Task<List<ReviewDto>> GetAllAsync(
         Guid? customerId,
@@ -34,6 +39,22 @@ public sealed class ReviewService(
 
     public async Task<ReviewDto> CreateAsync(CreateReviewRequest req, CancellationToken ct = default)
     {
+        if (req.AppointmentId is not { } appointmentId)
+            throw new ValidationException("An appointment is required to submit a review.");
+
+        var appointment = await appointmentRepository.GetByIdAsync(appointmentId, ct)
+            ?? throw new NotFoundException(nameof(Appointment), appointmentId);
+        if (appointment.Status != AppointmentStatus.Completed)
+            throw new ValidationException("Only completed appointments can be reviewed.");
+
+        if (appointment.CustomerId != req.CustomerId)
+        {
+            var profile = await customerRepository.GetByIdAsync(appointment.CustomerId, ct)
+                ?? await customerRepository.GetByUserIdAsync(appointment.CustomerId, ct);
+            if (profile == null || (profile.Id != req.CustomerId && profile.UserId != req.CustomerId))
+                throw new ValidationException("The appointment does not belong to this customer.");
+        }
+
         var customerName = req.CustomerName;
         if (string.IsNullOrWhiteSpace(customerName))
         {

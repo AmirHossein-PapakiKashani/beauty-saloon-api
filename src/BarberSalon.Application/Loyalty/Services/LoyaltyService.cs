@@ -1,8 +1,10 @@
+using BarberSalon.Application.Common.Exceptions;
 using BarberSalon.Application.Common.Interfaces;
 using BarberSalon.Application.Customers.Interfaces;
 using BarberSalon.Application.Loyalty.DTOs;
 using BarberSalon.Application.Loyalty.Interfaces;
 using BarberSalon.Domain.Loyalty.Entities;
+using BarberSalon.Domain.Customers.Entities;
 
 namespace BarberSalon.Application.Loyalty.Services;
 
@@ -36,10 +38,10 @@ public sealed class LoyaltyService(
 
     public async Task<LoyaltyAccountDto> RedeemPointsAsync(Guid customerId, int points, CancellationToken ct = default)
     {
-        var account = await loyaltyRepository.GetAccountByCustomerIdAsync(customerId, ct);
+        var (ownerId, account, customer) = await ResolveAccountAsync(customerId, ct);
         if (account is null)
         {
-            account = LoyaltyAccount.Create(customerId);
+            account = LoyaltyAccount.Create(ownerId);
             await loyaltyRepository.AddAccountAsync(account, ct);
         }
 
@@ -54,11 +56,10 @@ public sealed class LoyaltyService(
         }
 
         account.RedeemPoints(points);
-        var transaction = LoyaltyTransaction.Create(customerId, -points, "redeemed", "کسر امتیاز جهت دریافت پاداش");
+        var transaction = LoyaltyTransaction.Create(ownerId, -points, "redeemed", "کسر امتیاز جهت دریافت پاداش");
         await loyaltyRepository.AddTransactionAsync(transaction, ct);
         await unitOfWork.SaveChangesAsync(ct);
 
-        var customer = await customerRepository.GetByIdAsync(customerId, ct);
         return new LoyaltyAccountDto(
             account.Id,
             account.CustomerId,
@@ -74,15 +75,14 @@ public sealed class LoyaltyService(
 
     public async Task<LoyaltyAccountDto> GetOrCreateAccountAsync(Guid customerId, CancellationToken ct = default)
     {
-        var account = await loyaltyRepository.GetAccountByCustomerIdAsync(customerId, ct);
+        var (ownerId, account, customer) = await ResolveAccountAsync(customerId, ct);
         if (account is null)
         {
-            account = LoyaltyAccount.Create(customerId);
+            account = LoyaltyAccount.Create(ownerId);
             await loyaltyRepository.AddAccountAsync(account, ct);
             await unitOfWork.SaveChangesAsync(ct);
         }
 
-        var customer = await customerRepository.GetByIdAsync(customerId, ct);
         return new LoyaltyAccountDto(
             account.Id,
             account.CustomerId,
@@ -104,56 +104,18 @@ public sealed class LoyaltyService(
 
     public async Task<ValidateReferralResponse> ValidateReferralCodeAsync(string code, Guid? customerId = null, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(code))
-        {
-            return new ValidateReferralResponse(false, "Referral code cannot be empty.");
-        }
-
-        var normalized = code.Trim().ToUpperInvariant();
-        var account = await loyaltyRepository.GetAccountByReferralCodeAsync(normalized, ct);
-        if (account is null)
-        {
-            var referral = await loyaltyRepository.GetReferralByCodeAsync(normalized, ct);
-            if (referral is null)
-            {
-                return new ValidateReferralResponse(false, "Invalid referral code.");
-            }
-
-            if (customerId.HasValue && referral.ReferrerCustomerId == customerId.Value)
-            {
-                return new ValidateReferralResponse(false, "You cannot use your own referral code.");
-            }
-
-            return new ValidateReferralResponse(true, "Referral code is valid.", referral.ReferrerName, referral.ReferredDiscountPercent);
-        }
-
-        if (customerId.HasValue && account.CustomerId == customerId.Value)
-        {
-            return new ValidateReferralResponse(false, "You cannot use your own referral code.");
-        }
-
-        var referrer = await customerRepository.GetByIdAsync(account.CustomerId, ct);
-        var referrerName = referrer?.FullName ?? "Member";
-
-        return new ValidateReferralResponse(true, "Referral code is valid.", referrerName, 15);
+        var (terms, error) = await CheckReferralCodeAsync(code, customerId, ct);
+        return terms is null
+            ? new ValidateReferralResponse(false, error!)
+            : new ValidateReferralResponse(true, "Referral code is valid.", terms.Name, terms.DiscountPercent);
     }
 
     public async Task<ReferralDto> ApplyReferralAsync(ApplyReferralRequest req, CancellationToken ct = default)
     {
-        var normalized = req.Code.Trim().ToUpperInvariant();
-        var account = await loyaltyRepository.GetAccountByReferralCodeAsync(normalized, ct);
-
-        Guid referrerId = Guid.Empty;
-        string referrerName = "Member";
-        int rewardPoints = 50;
-        int discountPercent = 15;
-
-        if (account != null)
+        var (terms, error) = await CheckReferralCodeAsync(req.Code, req.CustomerId, ct);
+        if (terms is null)
         {
-            referrerId = account.CustomerId;
-            var referrer = await customerRepository.GetByIdAsync(account.CustomerId, ct);
-            if (referrer != null) referrerName = referrer.FullName;
-            account.AddPoints(rewardPoints);
+            throw new ValidationException(error!);
         }
 
         string? referredName = null;
@@ -169,29 +131,68 @@ public sealed class LoyaltyService(
         }
 
         var referral = Referral.Create(
-            referrerId,
-            referrerName,
-            normalized,
+            terms.CustomerId,
+            terms.Name,
+            terms.Code,
             req.CustomerId,
             referredName,
             referredPhone,
-            rewardPoints,
-            discountPercent);
+            terms.RewardPoints,
+            terms.DiscountPercent);
 
         if (req.CustomerId.HasValue)
         {
             referral.Complete(req.CustomerId.Value, referredName, referredPhone);
         }
 
+        terms.Account?.AddPoints(terms.RewardPoints);
         await loyaltyRepository.AddReferralAsync(referral, ct);
         await unitOfWork.SaveChangesAsync(ct);
 
         return MapReferral(referral);
     }
 
+    private async Task<(ReferralTerms? Terms, string? Error)> CheckReferralCodeAsync(
+        string code,
+        Guid? customerId,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            return (null, "Referral code cannot be empty.");
+        }
+
+        var normalized = code.Trim().ToUpperInvariant();
+        var account = await loyaltyRepository.GetAccountByReferralCodeAsync(normalized, ct);
+        var previousReferral = account is null
+            ? await loyaltyRepository.GetReferralByCodeAsync(normalized, ct)
+            : null;
+        var referrerId = account?.CustomerId ?? previousReferral?.ReferrerCustomerId;
+        if (referrerId is null || referrerId == Guid.Empty)
+        {
+            return (null, "Invalid referral code.");
+        }
+
+        if (customerId == referrerId)
+        {
+            return (null, "You cannot use your own referral code.");
+        }
+
+        var name = previousReferral?.ReferrerName
+            ?? (await customerRepository.GetByIdAsync(referrerId.Value, ct))?.FullName
+            ?? "Member";
+        return (new ReferralTerms(normalized, referrerId.Value, name,
+            previousReferral?.ReferrerRewardPoints ?? 50,
+            previousReferral?.ReferredDiscountPercent ?? 15, account), null);
+    }
+
+    private sealed record ReferralTerms(
+        string Code, Guid CustomerId, string Name, int RewardPoints, int DiscountPercent, LoyaltyAccount? Account);
+
     public async Task<List<LoyaltyTransactionDto>> GetTransactionsByCustomerIdAsync(Guid customerId, CancellationToken ct = default)
     {
-        var txs = await loyaltyRepository.GetTransactionsByCustomerIdAsync(customerId, ct);
+        var (ownerId, _, _) = await ResolveAccountAsync(customerId, ct);
+        var txs = await loyaltyRepository.GetTransactionsByCustomerIdAsync(ownerId, ct);
         return txs.Select(t => new LoyaltyTransactionDto(
             t.Id,
             t.CustomerId,
@@ -204,10 +205,14 @@ public sealed class LoyaltyService(
 
     public async Task<LoyaltyAccountDto> AdjustPointsAsync(Guid customerId, int points, string reason, CancellationToken ct = default)
     {
-        var account = await loyaltyRepository.GetAccountByCustomerIdAsync(customerId, ct);
+        var (ownerId, account, customer) = await ResolveAccountAsync(customerId, ct);
+        if (points < 0 && (account is null || points == int.MinValue || !account.RedeemPoints(-points)))
+        {
+            throw new ValidationException("Insufficient points balance.");
+        }
         if (account is null)
         {
-            account = LoyaltyAccount.Create(customerId);
+            account = LoyaltyAccount.Create(ownerId);
             await loyaltyRepository.AddAccountAsync(account, ct);
         }
 
@@ -215,16 +220,11 @@ public sealed class LoyaltyService(
         {
             account.AddPoints(points);
         }
-        else
-        {
-            account.RedeemPoints(-points);
-        }
 
-        var tx = LoyaltyTransaction.Create(customerId, points, "adjusted", string.IsNullOrWhiteSpace(reason) ? "تنظیم دستی امتیاز توسط مدیر" : reason);
+        var tx = LoyaltyTransaction.Create(ownerId, points, "adjusted", string.IsNullOrWhiteSpace(reason) ? "تنظیم دستی امتیاز توسط مدیر" : reason);
         await loyaltyRepository.AddTransactionAsync(tx, ct);
         await unitOfWork.SaveChangesAsync(ct);
 
-        var customer = await customerRepository.GetByIdAsync(customerId, ct);
         return new LoyaltyAccountDto(
             account.Id,
             account.CustomerId,
@@ -236,6 +236,40 @@ public sealed class LoyaltyService(
             customer?.FullName,
             customer?.PhoneNumber
         );
+    }
+
+    /// <summary>Stages the earned points and ledger entry in the appointment's unit of work.</summary>
+    public async Task RecordCompletedAppointmentAsync(Guid customerId, Guid appointmentId, CancellationToken ct = default)
+    {
+        var (ownerId, account, _) = await ResolveAccountAsync(customerId, ct);
+        if (account is null)
+        {
+            account = LoyaltyAccount.Create(ownerId);
+            await loyaltyRepository.AddAccountAsync(account, ct);
+        }
+
+        const int pointsPerCompletedAppointment = 1;
+        account.AddPoints(pointsPerCompletedAppointment);
+        var transaction = LoyaltyTransaction.Create(ownerId, pointsPerCompletedAppointment, "earned",
+            $"امتیاز نوبت تکمیل‌شده ({appointmentId})");
+        await loyaltyRepository.AddTransactionAsync(transaction, ct);
+    }
+
+    private async Task<(Guid OwnerId, LoyaltyAccount? Account, Customer? Customer)> ResolveAccountAsync(
+        Guid customerId, CancellationToken ct = default)
+    {
+        var customer = await customerRepository.GetByIdAsync(customerId, ct)
+            ?? await customerRepository.GetByUserIdAsync(customerId, ct);
+        var ownerId = customer?.Id ?? customerId;
+        var account = await loyaltyRepository.GetAccountByCustomerIdAsync(ownerId, ct);
+        if (account is null && customer?.UserId is { } userId && userId != ownerId)
+        {
+            var legacy = await loyaltyRepository.GetAccountByCustomerIdAsync(userId, ct);
+            if (legacy != null)
+                return (userId, legacy, customer);
+        }
+
+        return (ownerId, account, customer);
     }
 
     private static LoyaltyAccountDto MapAccount(LoyaltyAccount a) =>

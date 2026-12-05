@@ -5,6 +5,10 @@ using BarberSalon.Application.Reviews.DTOs;
 using BarberSalon.IntegrationTests.Helpers;
 using FluentAssertions;
 using Xunit;
+using BarberSalon.Domain.Booking.Entities;
+using BarberSalon.Domain.Booking.ValueObjects;
+using BarberSalon.Infrastructure.Persistence;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace BarberSalon.IntegrationTests.Reviews;
 
@@ -42,6 +46,17 @@ public class ReviewsIntegrationTests : IClassFixture<BarberSalonWebFactory>
         var staffId = Guid.NewGuid();
         var serviceId = Guid.NewGuid();
 
+        var appointment = Appointment.Create(customerId, staffId, serviceId,
+            TimeSlot.Create(DateOnly.FromDateTime(DateTime.UtcNow), new(11, 0), new(11, 30)), 100m);
+        appointment.Confirm();
+        appointment.Complete();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.Appointments.Add(appointment);
+            await db.SaveChangesAsync();
+        }
+
         var request = new CreateReviewRequest(
             CustomerId: customerId,
             CustomerName: "سارا احمدی",
@@ -49,7 +64,7 @@ public class ReviewsIntegrationTests : IClassFixture<BarberSalonWebFactory>
             StaffName: "مریم حسینی",
             ServiceId: serviceId,
             ServiceName: "کوتاهی مو",
-            AppointmentId: null,
+            AppointmentId: appointment.Id,
             Rating: 5,
             Comment: "بسیار عالی و حرفه‌ای"
         );

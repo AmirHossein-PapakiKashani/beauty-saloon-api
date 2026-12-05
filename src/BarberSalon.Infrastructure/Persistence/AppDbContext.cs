@@ -1,4 +1,6 @@
 using BarberSalon.Application.Common.Interfaces;
+using BarberSalon.Application.Common.Exceptions;
+using Npgsql;
 using BarberSalon.Domain.Auth.Entities;
 using BarberSalon.Domain.BeautyProfile.Entities;
 using BarberSalon.Domain.Booking.Entities;
@@ -68,11 +70,46 @@ public class AppDbContext : DbContext, IUnitOfWork
     /// <summary>Reminder rules table.</summary>
     public DbSet<ReminderRule> ReminderRules => Set<ReminderRule>();
 
+    /// <summary>Reminder delivery states table.</summary>
+    public DbSet<ReminderDelivery> ReminderDeliveries => Set<ReminderDelivery>();
+
     /// <summary>Beauty profiles table.</summary>
     public DbSet<CustomerBeautyProfile> BeautyProfiles => Set<CustomerBeautyProfile>();
 
     /// <summary>Beauty history entries table.</summary>
     public DbSet<BeautyHistoryEntry> BeautyHistoryEntries => Set<BeautyHistoryEntry>();
+
+    /// <inheritdoc/>
+    public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await base.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new ValidationException("The record changed while the request was being processed. Refresh and try again.");
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { ConstraintName: "appointment_no_overlap" })
+        {
+            throw new ValidationException("The selected time slot is already booked for this staff member.");
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+            { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_SalonServices_Name" })
+        {
+            throw new ValidationException("A salon service with this name already exists.");
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+            { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_LoyaltyAccounts_CustomerId" })
+        {
+            throw new ValidationException("The loyalty account was created concurrently. Refresh and try again.");
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+            { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "PK_ReminderDeliveries" })
+        {
+            throw new ValidationException("This reminder is already being processed.");
+        }
+    }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

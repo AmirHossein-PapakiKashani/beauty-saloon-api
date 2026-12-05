@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using BarberSalon.Application.Auth.Interfaces;
 
@@ -9,7 +10,13 @@ public sealed class RandomOtpGenerator : IOtpGenerator
     /// <inheritdoc/>
     public string Generate()
     {
-        // Fixed mock OTP for testing phase so all phone numbers can register and login easily
-        return "12345";
+        string code;
+        do
+        {
+            code = RandomNumberGenerator.GetInt32(10_000, 100_000).ToString(CultureInfo.InvariantCulture);
+        }
+        while (code == IOtpGenerator.RetiredFixedCode);
+
+        return code;
     }
 }

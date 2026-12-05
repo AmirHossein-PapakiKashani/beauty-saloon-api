@@ -12,7 +12,8 @@ public interface IWaitlistRepository
 
     Task<WaitlistEntry?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
 
-    Task<int> GetCountForSlotAsync(Guid staffId, string date, string time, CancellationToken cancellationToken = default);
+    /// <summary>Returns the active waiting entries for one staff member and time.</summary>
+    Task<List<WaitlistEntry>> GetWaitingForSlotAsync(Guid staffId, string date, string time, CancellationToken cancellationToken = default);
 
     Task AddAsync(WaitlistEntry entry, CancellationToken cancellationToken = default);
 

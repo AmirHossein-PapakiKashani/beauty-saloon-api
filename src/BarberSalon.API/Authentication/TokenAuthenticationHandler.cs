@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Encodings.Web;
 using BarberSalon.Application.Staff.Interfaces;
+using BarberSalon.Application.Auth.Interfaces;
 using BarberSalon.Domain.Auth.Enums;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Logging;
@@ -15,15 +16,21 @@ namespace BarberSalon.API.Authentication;
 public sealed class TokenAuthenticationHandler : AuthenticationHandler<AuthenticationSchemeOptions>
 {
     private readonly IStaffRepository _staffRepository;
+    private readonly IUserRepository _userRepository;
+    private readonly ReminderAdminSession _reminderAdminSession;
 
     public TokenAuthenticationHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options,
         ILoggerFactory logger,
         UrlEncoder encoder,
-        IStaffRepository staffRepository)
+        IStaffRepository staffRepository,
+        IUserRepository userRepository,
+        ReminderAdminSession reminderAdminSession)
         : base(options, logger, encoder)
     {
         _staffRepository = staffRepository;
+        _userRepository = userRepository;
+        _reminderAdminSession = reminderAdminSession;
     }
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
@@ -50,7 +57,7 @@ public sealed class TokenAuthenticationHandler : AuthenticationHandler<Authentic
             // Format 1: bs_{userIdHex}_{base64(phone:role)}
             if (token.StartsWith("bs_", StringComparison.Ordinal))
             {
-                var parts = token.Split('_');
+                var parts = token.Split('_', 4);
                 if (parts.Length >= 3)
                 {
                     var userIdHex = parts[1];
@@ -80,6 +87,13 @@ public sealed class TokenAuthenticationHandler : AuthenticationHandler<Authentic
                                 claims.Add(new Claim("StaffId", staff.Id.ToString()));
                                 claims.Add(new Claim("staff_id", staff.Id.ToString()));
                             }
+                        }
+
+                        if (parts.Length == 4 && _reminderAdminSession.IsValid(string.Join('_', parts[..3]), parts[3]) &&
+                            await _userRepository.GetByIdAsync(userId, Context.RequestAborted) is
+                                { IsActive: true, Role: UserRole.Admin or UserRole.SuperAdmin })
+                        {
+                            claims.Add(new Claim(ReminderAdminSession.Claim, "true"));
                         }
 
                         var identity = new ClaimsIdentity(claims, Scheme.Name);

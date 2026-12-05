@@ -21,5 +21,6 @@ public sealed record AppointmentDto(
     string CustomerPhoneNumber = "",
     int DelayMinutes = 0,
     decimal CommissionRate = 0m,
-    decimal CommissionEarned = 0m
+    decimal CommissionEarned = 0m,
+    IReadOnlyList<Guid>? ServiceIds = null
 );

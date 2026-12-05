@@ -49,6 +49,15 @@ public class LoyaltyIntegrationTests : IClassFixture<BarberSalonWebFactory>
     }
 
     [Fact]
+    public async Task ApplyReferral_WithUnknownCode_ReturnsBadRequest()
+    {
+        var response = await _client.PostAsJsonAsync("/api/v1/loyalty/apply-referral",
+            new ApplyReferralRequest("UNKNOWN-AUDIT-CODE", Guid.NewGuid()));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task ValidateAndApplyReferralCode_ExecutesSuccessfully()
     {
         var customerId = Guid.NewGuid();

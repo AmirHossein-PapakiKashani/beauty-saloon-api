@@ -156,13 +156,13 @@ public class AuthServiceTests
     public async Task VerifyOtpAsync_WithValidOtpAndNewUser_ShouldMarkOtpUsed_CreateUser_AndReturnIsNewUserTrue()
     {
         // Arrange
-        var otp = OtpCode.Create("09123456789", "12345", _utcNow.AddMinutes(-1));
+        var otp = OtpCode.Create("09123456789", "54321", _utcNow.AddMinutes(-1));
         _otpRepository.GetActiveByPhoneNumberAsync("09123456789", _utcNow, Arg.Any<CancellationToken>())
             .Returns(otp);
         _userRepository.GetByPhoneNumberAsync("09123456789", Arg.Any<CancellationToken>())
             .Returns((User?)null);
 
-        var request = new VerifyOtpRequest("09123456789", "12345");
+        var request = new VerifyOtpRequest("09123456789", "54321");
 
         // Act
         var response = await _sut.VerifyOtpAsync(request);
@@ -186,7 +186,7 @@ public class AuthServiceTests
     public async Task VerifyOtpAsync_WithValidOtpAndExistingUser_ShouldMarkOtpUsed_AndReturnExistingUserWithIsNewUserFalse()
     {
         // Arrange
-        var otp = OtpCode.Create("09123456789", "12345", _utcNow.AddMinutes(-1));
+        var otp = OtpCode.Create("09123456789", "54321", _utcNow.AddMinutes(-1));
         var existingUser = User.Create("09123456789", _utcNow.AddDays(-10), UserRole.Admin, "مدیر سالن");
 
         _otpRepository.GetActiveByPhoneNumberAsync("09123456789", _utcNow, Arg.Any<CancellationToken>())
@@ -194,7 +194,7 @@ public class AuthServiceTests
         _userRepository.GetByPhoneNumberAsync("09123456789", Arg.Any<CancellationToken>())
             .Returns(existingUser);
 
-        var request = new VerifyOtpRequest("09123456789", "12345");
+        var request = new VerifyOtpRequest("09123456789", "54321");
 
         // Act
         var response = await _sut.VerifyOtpAsync(request);
@@ -311,13 +311,13 @@ public class AuthServiceTests
     public async Task VerifyOtpAsync_WithDifferentPhoneFormats_ShouldNormalizeAndSucceed(string inputPhone)
     {
         // Arrange
-        var otp = OtpCode.Create("09123456789", "12345", _utcNow.AddMinutes(-1));
+        var otp = OtpCode.Create("09123456789", "54321", _utcNow.AddMinutes(-1));
         _otpRepository.GetActiveByPhoneNumberAsync("09123456789", _utcNow, Arg.Any<CancellationToken>())
             .Returns(otp);
         _userRepository.GetByPhoneNumberAsync("09123456789", Arg.Any<CancellationToken>())
             .Returns((User?)null);
 
-        var request = new VerifyOtpRequest(inputPhone, "12345");
+        var request = new VerifyOtpRequest(inputPhone, "54321");
 
         // Act
         var response = await _sut.VerifyOtpAsync(request);
@@ -352,139 +352,33 @@ public class AuthServiceTests
     [Theory]
     [InlineData("09120000000")]
     [InlineData("09121234567")]
-    public async Task SendOtpAsync_WithDemoPhoneNumber_GeneratesCode12345(string demoPhone)
+    public async Task SendOtpAsync_ForFormerDemoPhone_SavesAndSendsGeneratedCode(string phone)
     {
-        // Arrange
-        var request = new SendOtpRequest(demoPhone);
+        await _sut.SendOtpAsync(new SendOtpRequest(phone));
 
-        // Act
-        var response = await _sut.SendOtpAsync(request);
-
-        // Assert
-        response.Should().NotBeNull();
-        response.Sent.Should().BeTrue();
-        response.ExpiresInSeconds.Should().Be(300);
-
-        _otpGenerator.DidNotReceive().Generate();
         await _otpRepository.Received(1).AddAsync(
-            Arg.Is<OtpCode>(o => o.PhoneNumber == demoPhone && o.Code == "12345"),
+            Arg.Is<OtpCode>(otp => otp.PhoneNumber == phone && otp.Code == "54321"),
             Arg.Any<CancellationToken>());
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
-        await _smsService.Received(1).SendOtpAsync(demoPhone, "12345", Arg.Any<CancellationToken>());
+        await _smsService.Received(1).SendOtpAsync(phone, "54321", Arg.Any<CancellationToken>());
     }
 
     [Theory]
-    [InlineData("09120000000")]
-    [InlineData("09121234567")]
-    public async Task VerifyOtpAsync_WithDemoPhoneNumberAndCode12345_SucceedsEvenWithoutPriorOtp(string demoPhone)
+    [InlineData("09120000000", null)]
+    [InlineData("09351234567", null)]
+    [InlineData("09351234567", "54321")]
+    [InlineData("09351234567", "12345")]
+    public async Task VerifyOtpAsync_WithLegacyFixedCode_RejectsLogin(string phone, string? savedCode)
     {
-        // Arrange
-        _otpRepository.GetActiveByPhoneNumberAsync(demoPhone, _utcNow, Arg.Any<CancellationToken>())
-            .Returns((OtpCode?)null);
-        _userRepository.GetByPhoneNumberAsync(demoPhone, Arg.Any<CancellationToken>())
-            .Returns((User?)null);
-
-        var request = new VerifyOtpRequest(demoPhone, "12345");
-
-        // Act
-        var response = await _sut.VerifyOtpAsync(request);
-
-        // Assert
-        response.Should().NotBeNull();
-        response.Success.Should().BeTrue();
-        response.User.Should().NotBeNull();
-        response.User!.PhoneNumber.Should().Be(demoPhone);
-        response.Token.Should().NotBeNullOrWhiteSpace();
-    }
-
-    [Fact]
-    public async Task VerifyOtpAsync_WithDemoPhoneNumberAndCode12345_WhenActiveOtpExists_MarksItAsUsed()
-    {
-        // Arrange
-        var demoPhone = "09120000000";
-        var activeOtp = OtpCode.Create(demoPhone, "12345", _utcNow.AddMinutes(-1));
-        _otpRepository.GetActiveByPhoneNumberAsync(demoPhone, _utcNow, Arg.Any<CancellationToken>())
+        var activeOtp = savedCode is null ? null : OtpCode.Create(phone, savedCode, _utcNow.AddMinutes(-1));
+        _otpRepository.GetActiveByPhoneNumberAsync(phone, _utcNow, Arg.Any<CancellationToken>())
             .Returns(activeOtp);
-        _userRepository.GetByPhoneNumberAsync(demoPhone, Arg.Any<CancellationToken>())
-            .Returns((User?)null);
 
-        var request = new VerifyOtpRequest(demoPhone, "12345");
+        var verify = () => _sut.VerifyOtpAsync(new VerifyOtpRequest(phone, "12345"));
 
-        // Act
-        var response = await _sut.VerifyOtpAsync(request);
-
-        // Assert
-        response.Should().NotBeNull();
-        response.Success.Should().BeTrue();
-        activeOtp.IsUsed.Should().BeTrue();
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task VerifyOtpAsync_WithDemoPhoneNumberAndWrongCode_ThrowsValidationException()
-    {
-        // Arrange
-        var demoPhone = "09120000000";
-        _otpRepository.GetActiveByPhoneNumberAsync(demoPhone, _utcNow, Arg.Any<CancellationToken>())
-            .Returns((OtpCode?)null);
-
-        var request = new VerifyOtpRequest(demoPhone, "99999");
-
-        // Act
-        var act = () => _sut.VerifyOtpAsync(request);
-
-        // Assert
-        await act.Should().ThrowAsync<ValidationException>()
-            .WithMessage("*Invalid or expired OTP code*");
-    }
-
-    [Theory]
-    [InlineData("09351234567")]
-    [InlineData("09909876543")]
-    public async Task VerifyOtpAsync_WithAnyPhoneNumberAndUniversalCode12345_SucceedsEvenWithoutPriorOtp(string anyPhone)
-    {
-        // Arrange
-        _otpRepository.GetActiveByPhoneNumberAsync(anyPhone, _utcNow, Arg.Any<CancellationToken>())
-            .Returns((OtpCode?)null);
-        _userRepository.GetByPhoneNumberAsync(anyPhone, Arg.Any<CancellationToken>())
-            .Returns((User?)null);
-
-        var request = new VerifyOtpRequest(anyPhone, "12345");
-
-        // Act
-        var response = await _sut.VerifyOtpAsync(request);
-
-        // Assert
-        response.Should().NotBeNull();
-        response.Success.Should().BeTrue();
-        response.IsNewUser.Should().BeTrue();
-        response.User.Should().NotBeNull();
-        response.User!.PhoneNumber.Should().Be(anyPhone);
-        response.Token.Should().NotBeNullOrWhiteSpace();
-    }
-
-    [Fact]
-    public async Task VerifyOtpAsync_WithAnyPhoneNumberAndUniversalCode12345_WhenActiveOtpExists_MarksItAsUsed()
-    {
-        // Arrange
-        var anyPhone = "09351234567";
-        var activeOtp = OtpCode.Create(anyPhone, "54321", _utcNow.AddMinutes(-1));
-        _otpRepository.GetActiveByPhoneNumberAsync(anyPhone, _utcNow, Arg.Any<CancellationToken>())
-            .Returns(activeOtp);
-        _userRepository.GetByPhoneNumberAsync(anyPhone, Arg.Any<CancellationToken>())
-            .Returns((User?)null);
-
-        var request = new VerifyOtpRequest(anyPhone, "12345");
-
-        // Act
-        var response = await _sut.VerifyOtpAsync(request);
-
-        // Assert
-        response.Should().NotBeNull();
-        response.Success.Should().BeTrue();
-        activeOtp.IsUsed.Should().BeTrue();
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await verify.Should().ThrowAsync<ValidationException>().WithMessage("*Invalid or expired OTP code*");
+        if (activeOtp is not null)
+        {
+            activeOtp.IsUsed.Should().BeFalse();
+        }
     }
 }
-
-

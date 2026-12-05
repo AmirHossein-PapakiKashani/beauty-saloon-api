@@ -20,6 +20,10 @@ public sealed class CustomerRepository : ICustomerRepository
         => await _context.Customers.FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
 
     /// <inheritdoc />
+    public Task<Customer?> GetByUserIdAsync(Guid userId, CancellationToken cancellationToken = default)
+        => _context.Customers.FirstOrDefaultAsync(customer => customer.UserId == userId, cancellationToken);
+
+    /// <inheritdoc />
     public async Task<Customer?> GetByPhoneNumberAsync(string phoneNumber, CancellationToken cancellationToken = default)
         => await _context.Customers.FirstOrDefaultAsync(c => c.PhoneNumber == phoneNumber.Trim(), cancellationToken);
 

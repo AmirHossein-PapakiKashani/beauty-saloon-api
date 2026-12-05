@@ -33,18 +33,18 @@ app.UseAuthorization();
 app.MapGet("/", () => Results.Redirect("/swagger"));
 app.MapControllers();
 
-// Seed initial database state if empty (skip during integration testing)
+// Initialize database schema on startup without seeding demo/test data (skip during integration testing)
 if (!app.Environment.IsEnvironment("Testing"))
 {
     try
     {
-        await BarberSalon.Infrastructure.Persistence.DbSeeder.SeedAsync(app.Services);
+        await BarberSalon.Infrastructure.Persistence.DbSeeder.InitializeSchemaAsync(app.Services);
     }
     catch (Exception ex)
     {
         var logger = app.Services.GetRequiredService<ILogger<Program>>();
-        logger.LogError(ex, "Database connection or seeding failed on startup. Verify PostgreSQL is running and ConnectionStrings:DefaultConnection is correct. Error: {Message}", ex.Message);
-        Console.Error.WriteLine($"[STARTUP DATABASE ERROR] Database connection or seeding failed: {ex.Message}");
+        logger.LogError(ex, "Database connection or schema initialization failed on startup. Verify PostgreSQL is running and ConnectionStrings:DefaultConnection is correct. Error: {Message}", ex.Message);
+        Console.Error.WriteLine($"[STARTUP DATABASE ERROR] Database connection or schema initialization failed: {ex.Message}");
     }
 }
 

@@ -16,6 +16,6 @@ public record UpdateStaffRequest(
     string? WorkingHoursJson = null,
     Dictionary<Guid, decimal>? ServicePrices = null,
     string? AvatarUrl = null,
-    decimal DefaultCommissionRate = 0m,
+    decimal? DefaultCommissionRate = null,
     Dictionary<Guid, decimal>? ServiceCommissionRates = null
 );

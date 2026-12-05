@@ -1,4 +1,5 @@
 using BarberSalon.API.Common;
+using BarberSalon.Application.Common.Exceptions;
 using BarberSalon.Application.Reviews.DTOs;
 using BarberSalon.Application.Reviews.Services;
 using Microsoft.AspNetCore.Mvc;
@@ -35,9 +36,20 @@ public sealed class ReviewsController(ReviewService reviewService) : ControllerB
         [FromBody] CreateReviewRequest req,
         CancellationToken ct)
     {
-        var review = await reviewService.CreateAsync(req, ct);
-        return Created($"/api/v1/reviews/{review.Id}",
-            ApiResponse<ReviewDto>.CreateSuccess(review, "Review created successfully."));
+        try
+        {
+            var review = await reviewService.CreateAsync(req, ct);
+            return Created($"/api/v1/reviews/{review.Id}",
+                ApiResponse<ReviewDto>.CreateSuccess(review, "Review created successfully."));
+        }
+        catch (ValidationException ex)
+        {
+            return BadRequest(new ApiResponse<object?>(null, false, ex.Message));
+        }
+        catch (NotFoundException ex)
+        {
+            return NotFound(new ApiResponse<object?>(null, false, ex.Message));
+        }
     }
 
     [HttpPut("{id:guid}/status")]

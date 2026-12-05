@@ -1,4 +1,6 @@
 using BarberSalon.API.Common;
+using BarberSalon.API.Authentication;
+using BarberSalon.Domain.Auth.Enums;
 using BarberSalon.Application.Auth.DTOs;
 using BarberSalon.Application.Auth.Services;
 using BarberSalon.Application.Common.Exceptions;
@@ -16,14 +18,17 @@ namespace BarberSalon.API.Controllers;
 public sealed class AuthController : ControllerBase
 {
     private readonly AuthService _authService;
+    private readonly ReminderAdminSession _reminderAdminSession;
 
     /// <summary>
     /// Initializes a new instance of <see cref="AuthController"/>.
     /// </summary>
     /// <param name="authService">Application service for authentication operations.</param>
-    public AuthController(AuthService authService)
+    /// <param name="reminderAdminSession">Issues proof for privileged reminder actions.</param>
+    public AuthController(AuthService authService, ReminderAdminSession reminderAdminSession)
     {
         _authService = authService;
+        _reminderAdminSession = reminderAdminSession;
     }
 
     /// <summary>
@@ -80,6 +85,8 @@ public sealed class AuthController : ControllerBase
         try
         {
             var result = await _authService.VerifyOtpAsync(request, cancellationToken);
+            if (result.Token is { } token && result.User?.Role is nameof(UserRole.Admin) or nameof(UserRole.SuperAdmin))
+                result = result with { Token = _reminderAdminSession.Protect(token) };
             return Ok(ApiResponse<VerifyOtpResponse>.CreateSuccess(result, "ورود با موفقیت انجام شد."));
         }
         catch (ValidationException ex)

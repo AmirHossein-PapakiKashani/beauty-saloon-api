@@ -10,6 +10,9 @@ namespace BarberSalon.Domain.Booking.Entities;
 /// </summary>
 public sealed class Appointment : BaseEntity
 {
+    private Guid[] _additionalServiceIds = [];
+    private decimal[] _bookedServicePrices = [];
+
     /// <summary>Identifier of the customer who booked the appointment.</summary>
     public Guid CustomerId { get; private set; }
 
@@ -18,6 +21,12 @@ public sealed class Appointment : BaseEntity
 
     /// <summary>Identifier of the salon service to be delivered.</summary>
     public Guid SalonServiceId { get; private set; }
+
+    /// <summary>Identifiers of all booked services, with the primary service first.</summary>
+    public IReadOnlyList<Guid> ServiceIds => [SalonServiceId, .. _additionalServiceIds];
+
+    /// <summary>Prices agreed at booking, in service order.</summary>
+    public IReadOnlyList<decimal> BookedServicePrices => Array.AsReadOnly(_bookedServicePrices);
 
     /// <summary>The reserved date and time slot block.</summary>
     public TimeSlot TimeSlot { get; private set; } = default!;
@@ -52,6 +61,8 @@ public sealed class Appointment : BaseEntity
     /// <param name="timeSlot">Reserved time slot.</param>
     /// <param name="price">Service price (must be non-negative).</param>
     /// <param name="notes">Optional notes.</param>
+    /// <param name="additionalServiceIds">Optional secondary services in booking order.</param>
+    /// <param name="bookedServicePrices">Optional agreed prices in service order.</param>
     /// <returns>A new <see cref="Appointment"/> instance.</returns>
     /// <exception cref="DomainException">Thrown when any validation invariant fails.</exception>
     public static Appointment Create(
@@ -60,7 +71,9 @@ public sealed class Appointment : BaseEntity
         Guid salonServiceId,
         TimeSlot timeSlot,
         decimal price,
-        string? notes = null)
+        string? notes = null,
+        IEnumerable<Guid>? additionalServiceIds = null,
+        IEnumerable<decimal>? bookedServicePrices = null)
     {
         Validate(customerId, staffId, salonServiceId, timeSlot, price);
 
@@ -69,6 +82,8 @@ public sealed class Appointment : BaseEntity
             CustomerId = customerId,
             StaffId = staffId,
             SalonServiceId = salonServiceId,
+            _additionalServiceIds = additionalServiceIds?.Where(id => id != salonServiceId).Distinct().ToArray() ?? [],
+            _bookedServicePrices = bookedServicePrices?.ToArray() ?? [],
             TimeSlot = timeSlot,
             Status = AppointmentStatus.Pending,
             Price = price,
@@ -215,6 +230,11 @@ public sealed class Appointment : BaseEntity
         Validate(CustomerId, staffId, salonServiceId, timeSlot, price);
 
         StaffId = staffId;
+        if (salonServiceId != SalonServiceId)
+        {
+            _additionalServiceIds = [];
+            _bookedServicePrices = [];
+        }
         SalonServiceId = salonServiceId;
         TimeSlot = timeSlot;
         Price = price;

@@ -41,7 +41,10 @@ public sealed class LoyaltyRepository(AppDbContext context) : ILoyaltyRepository
     public async Task<Referral?> GetReferralByCodeAsync(string referralCode, CancellationToken ct = default)
     {
         var normalized = referralCode.Trim().ToUpperInvariant();
-        return await context.Referrals.FirstOrDefaultAsync(r => r.ReferralCode == normalized, ct);
+        return await context.Referrals
+            .Where(r => r.ReferralCode == normalized && r.ReferrerCustomerId != Guid.Empty && r.Status != "expired")
+            .OrderByDescending(r => r.CreatedAt)
+            .FirstOrDefaultAsync(ct);
     }
 
     public async Task AddReferralAsync(Referral referral, CancellationToken ct = default)

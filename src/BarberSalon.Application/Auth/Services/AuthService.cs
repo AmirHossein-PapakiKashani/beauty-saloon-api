@@ -15,16 +15,6 @@ namespace BarberSalon.Application.Auth.Services;
 /// </summary>
 public sealed class AuthService
 {
-    public const string UniversalMockOtpCode = "12345";
-
-    public static readonly IReadOnlySet<string> DemoPhoneNumbers = new HashSet<string>(StringComparer.Ordinal)
-    {
-        "09120000000",
-        "09121234567",
-        "09121112233",
-        "09121111111"
-    };
-
     private static readonly Regex PhoneRegex = new(@"^(?:0|\+98)?9\d{9}$", RegexOptions.Compiled);
     private static readonly Regex NumericCodeRegex = new(@"^\d{5}$", RegexOptions.Compiled);
     private const int DefaultTtlSeconds = 300;
@@ -94,12 +84,9 @@ public sealed class AuthService
             activeOtp.Invalidate();
         }
 
-        // Generate 5-digit verification code
-        var code = DemoPhoneNumbers.Contains(normalizedPhone)
-            ? "12345"
-            : _otpGenerator.Generate();
+        var code = _otpGenerator.Generate();
 
-        _logger?.LogInformation(">>> [AUTH OTP] Verification code for {PhoneNumber}: {Code} <<<", normalizedPhone, code);
+        _logger?.LogInformation("OTP issued for {PhoneNumber}.", normalizedPhone);
 
         // Create domain entity with 5-minute TTL
         var otpCode = OtpCode.Create(normalizedPhone, code, now, TimeSpan.FromSeconds(DefaultTtlSeconds));
@@ -107,7 +94,6 @@ public sealed class AuthService
         await _otpRepository.AddAsync(otpCode, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        // Send SMS via external provider
         await _smsService.SendOtpAsync(normalizedPhone, code, cancellationToken);
 
         return new SendOtpResponse(true, DefaultTtlSeconds);
@@ -149,24 +135,18 @@ public sealed class AuthService
 
         var now = _clock.UtcNow;
 
-        var activeOtp = await _otpRepository.GetActiveByPhoneNumberAsync(normalizedPhone, now, cancellationToken);
-        if (code == UniversalMockOtpCode)
+        if (code == IOtpGenerator.RetiredFixedCode)
         {
-            if (activeOtp is not null && !activeOtp.IsUsed)
-            {
-                activeOtp.MarkAsUsed(now);
-            }
+            throw new ValidationException("Invalid or expired OTP code.");
         }
-        else
-        {
-            if (activeOtp is null || activeOtp.Code != code)
-            {
-                throw new ValidationException("Invalid or expired OTP code.");
-            }
 
-            // Mark OTP as used (verifies domain invariant and consumes code)
-            activeOtp.MarkAsUsed(now);
+        var activeOtp = await _otpRepository.GetActiveByPhoneNumberAsync(normalizedPhone, now, cancellationToken);
+        if (activeOtp is null || activeOtp.Code != code)
+        {
+            throw new ValidationException("Invalid or expired OTP code.");
         }
+
+        activeOtp.MarkAsUsed(now);
 
         // Retrieve existing user or create a new user profile
         var user = await _userRepository.GetByPhoneNumberAsync(normalizedPhone, cancellationToken);

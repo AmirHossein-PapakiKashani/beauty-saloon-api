@@ -22,6 +22,17 @@ public sealed class AppointmentConfiguration : IEntityTypeConfiguration<Appointm
         builder.Property(a => a.SalonServiceId)
             .IsRequired();
 
+        builder.Ignore(a => a.ServiceIds);
+        builder.Ignore(a => a.BookedServicePrices);
+        builder.Property<decimal[]>("_bookedServicePrices")
+            .HasColumnName("BookedServicePrices")
+            .HasDefaultValueSql("'{}'::numeric[]")
+            .IsRequired();
+        builder.Property<Guid[]>("_additionalServiceIds")
+            .HasColumnName("AdditionalServiceIds")
+            .HasDefaultValueSql("'{}'::uuid[]")
+            .IsRequired();
+
         builder.OwnsOne(a => a.TimeSlot, ts =>
         {
             ts.Property(p => p.Date)
@@ -40,7 +51,8 @@ public sealed class AppointmentConfiguration : IEntityTypeConfiguration<Appointm
         builder.Property(a => a.Status)
             .IsRequired()
             .HasConversion<string>()
-            .HasMaxLength(50);
+            .HasMaxLength(50)
+            .IsConcurrencyToken();
 
         builder.Property(a => a.Price)
             .HasPrecision(18, 2);

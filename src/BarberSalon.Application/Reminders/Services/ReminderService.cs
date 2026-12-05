@@ -1,4 +1,5 @@
-using System.Collections.Concurrent;
+
+using BarberSalon.Application.Auth.Interfaces;
 using BarberSalon.Application.Booking.Interfaces;
 using BarberSalon.Application.Common.Interfaces;
 using BarberSalon.Application.Customers.Interfaces;
@@ -15,9 +16,10 @@ public sealed class ReminderService(
     IUnitOfWork unitOfWork,
     IAppointmentRepository appointmentRepository,
     ICustomerRepository customerRepository,
-    ISalonServiceRepository salonServiceRepository)
+    ISalonServiceRepository salonServiceRepository,
+    IUserRepository userRepository,
+    IReminderSender reminderSender)
 {
-    private static readonly ConcurrentDictionary<string, string> StatusOverrides = new();
 
     public async Task<List<DueReminderDto>> GetDueRemindersAsync(CancellationToken ct = default)
     {
@@ -26,25 +28,45 @@ public sealed class ReminderService(
             .Where(a => a.Status == AppointmentStatus.Completed)
             .ToList();
 
-        var customers = (await customerRepository.GetAllAsync(ct)).ToDictionary(c => c.Id);
+        var profiles = await customerRepository.GetAllAsync(ct);
+        var customers = profiles.ToDictionary(c => c.Id, c => (c.Id, c.FullName, c.PhoneNumber));
+        foreach (var profile in profiles)
+        {
+            if (profile.UserId is { } userId)
+            {
+                customers.TryAdd(userId, customers[profile.Id]);
+            }
+        }
+
+        foreach (var id in completedAppointments.Select(a => a.CustomerId).Distinct())
+        {
+            if (!customers.ContainsKey(id) && await userRepository.GetByIdAsync(id, ct) is { IsActive: true } user)
+            {
+                customers.Add(id, (user.Id, user.FullName, user.PhoneNumber));
+            }
+        }
+
         var services = (await salonServiceRepository.GetAllAsync(ct)).ToDictionary(s => s.Id);
 
         var latestPerCustomerService = completedAppointments
-            .GroupBy(a => (a.CustomerId, a.SalonServiceId))
-            .Select(g => g.OrderByDescending(a => a.TimeSlot.Date).First())
+            .Where(a => customers.ContainsKey(a.CustomerId))
+            .GroupBy(a => (customers[a.CustomerId].Id, a.SalonServiceId))
+            .Select(g => g.OrderByDescending(a => a.TimeSlot.Date).ThenByDescending(a => a.TimeSlot.StartTime).First())
             .ToList();
 
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var dueList = new List<DueReminderDto>();
+        var deliveryIds = latestPerCustomerService.Select(a => ReminderId(customers[a.CustomerId].Id, a.SalonServiceId, a.Id)).ToArray();
+        var deliveryStatuses = await reminderRepository.GetDeliveryStatusesAsync(deliveryIds, ct);
 
         foreach (var appt in latestPerCustomerService)
         {
-            if (!customers.TryGetValue(appt.CustomerId, out var customer) ||
-                !services.TryGetValue(appt.SalonServiceId, out var service))
+            if (!services.TryGetValue(appt.SalonServiceId, out var service))
             {
                 continue;
             }
 
+            var customer = customers[appt.CustomerId];
             var daysSinceVisit = today.DayNumber - appt.TimeSlot.Date.DayNumber;
             if (daysSinceVisit < 0) daysSinceVisit = 0;
 
@@ -53,10 +75,10 @@ public sealed class ReminderService(
             var daysUntilDue = intervalDays - daysSinceVisit;
 
             var urgency = daysUntilDue < 0 ? "overdue" : daysUntilDue <= 3 ? "due" : "soon";
-            var reminderId = $"rem_{customer.Id:N}_{service.Id:N}";
+            var reminderId = ReminderId(customer.Id, service.Id, appt.Id);
 
             var defaultStatus = (urgency == "overdue" || urgency == "due") ? "pending" : "scheduled";
-            var finalStatus = StatusOverrides.TryGetValue(reminderId, out var overrideStatus) ? overrideStatus : defaultStatus;
+            var finalStatus = deliveryStatuses.GetValueOrDefault(reminderId) ?? defaultStatus;
 
             var message = $"وقت یادآوری برای {service.Name} فرا رسیده است. آخرین مراجعه {daysSinceVisit} روز قبل بود.";
 
@@ -93,16 +115,55 @@ public sealed class ReminderService(
             _ => 30
         };
 
-    public Task<bool> SendReminderAsync(string id, CancellationToken ct = default)
+    private static string ReminderId(Guid customerId, Guid serviceId, Guid visitId)
+        => $"rem_{customerId:N}_{serviceId:N}_{visitId:N}";
+
+    /// <summary>Submits a pending reminder and records its delivery state.</summary>
+    public async Task<bool> SendReminderAsync(string id, CancellationToken ct = default)
     {
-        StatusOverrides[id] = "sent";
-        return Task.FromResult(true);
+        var reminder = (await GetDueRemindersAsync(ct)).Find(due => due.Id == id);
+        if (reminder is not { Status: "pending" or "failed" } || string.IsNullOrWhiteSpace(reminder.CustomerPhone))
+            return false;
+
+        var delivery = await reminderRepository.GetDeliveryAsync(id, ct);
+        if (delivery is { Status: not "failed" })
+            return false;
+
+        // Persist the claim before sending so concurrent workers cannot both submit the message.
+        if (delivery is null)
+        {
+            delivery = ReminderDelivery.Create(id, "sending");
+            await reminderRepository.AddDeliveryAsync(delivery, ct);
+        }
+        else
+        {
+            delivery.SetStatus("sending");
+        }
+        await unitOfWork.SaveChangesAsync(ct);
+
+        var sent = await reminderSender.SendAsync(reminder.CustomerPhone, reminder.Message, ct);
+        delivery.SetStatus(sent ? "sent" : "failed");
+        await unitOfWork.SaveChangesAsync(CancellationToken.None);
+        return sent;
     }
 
-    public Task<bool> DismissReminderAsync(string id, CancellationToken ct = default)
+    /// <summary>Dismisses the current cycle for a known reminder.</summary>
+    public async Task<bool> DismissReminderAsync(string id, CancellationToken ct = default)
     {
-        StatusOverrides[id] = "dismissed";
-        return Task.FromResult(true);
+        if (!(await GetDueRemindersAsync(ct)).Any(due => due.Id == id))
+            return false;
+
+        var delivery = await reminderRepository.GetDeliveryAsync(id, ct);
+        if (delivery is { Status: "sending" })
+            return false;
+
+        if (delivery is null)
+            await reminderRepository.AddDeliveryAsync(ReminderDelivery.Create(id, "dismissed"), ct);
+        else
+            delivery.SetStatus("dismissed");
+
+        await unitOfWork.SaveChangesAsync(ct);
+        return true;
     }
 
     public async Task<List<ReminderRuleDto>> GetRulesAsync(CancellationToken ct = default)

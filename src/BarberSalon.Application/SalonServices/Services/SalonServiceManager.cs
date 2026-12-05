@@ -113,6 +113,12 @@ public sealed class SalonServiceManager
         var service = await _repository.GetByIdAsync(id, cancellationToken)
             ?? throw new NotFoundException(nameof(SalonService), id);
 
+        if (!string.IsNullOrWhiteSpace(request.Name) && service.Name != request.Name.Trim() &&
+            await _repository.ExistsByNameAsync(request.Name, cancellationToken))
+        {
+            throw new ValidationException($"A service with name '{request.Name.Trim()}' already exists.");
+        }
+
         service.Update(
             request.Name,
             request.Description,

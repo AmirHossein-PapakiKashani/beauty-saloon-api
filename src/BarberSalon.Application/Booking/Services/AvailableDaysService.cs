@@ -48,7 +48,7 @@ public sealed class AvailableDaysService
             throw new ValidationException($"count must be between 1 and {MaxCount}.");
         }
 
-        var today = DateOnly.FromDateTime(_clock.UtcNow);
+        var today = DateOnly.FromDateTime(SalonTime.FromUtc(_clock.UtcNow));
         var days = new List<AvailableDayDto>(count);
 
         for (var i = 0; i < count; i++)

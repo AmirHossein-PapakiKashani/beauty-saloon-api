@@ -13,7 +13,7 @@ public sealed class WaitlistRepository(AppDbContext context) : IWaitlistReposito
         string? date = null,
         CancellationToken cancellationToken = default)
     {
-        var query = context.WaitlistEntries.AsQueryable();
+        var query = context.WaitlistEntries.AsNoTracking();
 
         if (!string.IsNullOrWhiteSpace(status))
             query = query.Where(w => w.Status == status);
@@ -24,7 +24,7 @@ public sealed class WaitlistRepository(AppDbContext context) : IWaitlistReposito
         if (!string.IsNullOrWhiteSpace(date))
             query = query.Where(w => w.Date == date);
 
-        return await query.OrderBy(w => w.QueuePosition).ThenBy(w => w.CreatedAt).ToListAsync(cancellationToken);
+        return await query.ToListAsync(cancellationToken);
     }
 
     public async Task<WaitlistEntry?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
@@ -32,10 +32,11 @@ public sealed class WaitlistRepository(AppDbContext context) : IWaitlistReposito
         return await context.WaitlistEntries.FirstOrDefaultAsync(w => w.Id == id, cancellationToken);
     }
 
-    public async Task<int> GetCountForSlotAsync(Guid staffId, string date, string time, CancellationToken cancellationToken = default)
+    public async Task<List<WaitlistEntry>> GetWaitingForSlotAsync(Guid staffId, string date, string time, CancellationToken cancellationToken = default)
     {
-        return await context.WaitlistEntries
-            .CountAsync(w => w.StaffId == staffId && w.Date == date && w.Time == time && w.Status == "waiting", cancellationToken);
+        return await context.WaitlistEntries.AsNoTracking()
+            .Where(w => w.StaffId == staffId && w.Date == date && w.Time == time && w.Status == "waiting")
+            .ToListAsync(cancellationToken);
     }
 
     public async Task AddAsync(WaitlistEntry entry, CancellationToken cancellationToken = default)

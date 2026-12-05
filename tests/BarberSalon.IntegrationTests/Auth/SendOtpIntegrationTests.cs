@@ -117,5 +117,35 @@ public class SendOtpIntegrationTests : IClassFixture<BarberSalonWebFactory>
         otps[1].IsUsed.Should().BeFalse();
     }
 
+    [Fact]
+    public async Task SendOtp_StoresRandomCodesAndVerifyOtpConsumesTheLatestCode()
+    {
+        const string phone = "09121234567";
+        var codes = new List<string>();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            using var sent = await _client.PostAsJsonAsync(Endpoint, new SendOtpRequest(phone));
+            sent.StatusCode.Should().Be(HttpStatusCode.OK);
+            var code = await db.OtpCodes
+                .Where(otp => otp.PhoneNumber == phone && !otp.IsUsed)
+                .Select(otp => otp.Code)
+                .SingleAsync();
+            code.Should().MatchRegex("^[0-9]{5}$").And.NotBe("12345");
+            codes.Add(code);
+        }
+
+        codes.Distinct().Should().HaveCountGreaterThan(1);
+
+        const string verifyEndpoint = "/api/v1/auth/verify-otp";
+        var request = new VerifyOtpRequest(phone, codes[^1]);
+        using var verified = await _client.PostAsJsonAsync(verifyEndpoint, request);
+        verified.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var replayed = await _client.PostAsJsonAsync(verifyEndpoint, request);
+        replayed.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
     private sealed record ApiResponseEnvelope<T>(T? Data, bool Success, string Message);
 }

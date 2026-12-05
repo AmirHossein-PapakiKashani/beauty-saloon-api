@@ -1,4 +1,5 @@
 using BarberSalon.API.Common;
+using BarberSalon.Application.Common.Exceptions;
 using BarberSalon.Application.Loyalty.DTOs;
 using BarberSalon.Application.Loyalty.Services;
 using Microsoft.AspNetCore.Mvc;
@@ -68,10 +69,18 @@ public sealed class LoyaltyController(LoyaltyService loyaltyService) : Controlle
 
     [HttpPost("apply-referral")]
     [ProducesResponseType(typeof(ApiResponse<ReferralDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object?>), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ApplyReferral([FromBody] ApplyReferralRequest req, CancellationToken ct)
     {
-        var result = await loyaltyService.ApplyReferralAsync(req, ct);
-        return Ok(ApiResponse<ReferralDto>.CreateSuccess(result, "Referral applied successfully."));
+        try
+        {
+            var result = await loyaltyService.ApplyReferralAsync(req, ct);
+            return Ok(ApiResponse<ReferralDto>.CreateSuccess(result, "Referral applied successfully."));
+        }
+        catch (ValidationException ex)
+        {
+            return BadRequest(new ApiResponse<object?>(null, false, ex.Message));
+        }
     }
 
     [HttpGet("accounts/{customerId:guid}/transactions")]
@@ -92,7 +101,7 @@ public sealed class LoyaltyController(LoyaltyService loyaltyService) : Controlle
             var account = await loyaltyService.AdjustPointsAsync(customerId, req.Points, req.Reason, ct);
             return Ok(ApiResponse<LoyaltyAccountDto>.CreateSuccess(account, "Loyalty points adjusted successfully."));
         }
-        catch (InvalidOperationException ex)
+        catch (ValidationException ex)
         {
             return BadRequest(new ApiResponse<object?>(null, false, ex.Message));
         }

@@ -37,6 +37,46 @@ public class CreateAppointmentTests : IClassFixture<BarberSalonWebFactory>
     }
 
     [Fact]
+    public async Task MultiServiceBooking_RetainsSelectionAndDurationAfterReschedule()
+    {
+        var date = GetFutureDateString(15);
+        var user = User.Create("09127654324", DateTime.UtcNow);
+        var haircut = SalonService.Create("Bundle haircut", "", 30, 200000m, "Haircut");
+        var trim = SalonService.Create("Bundle beard trim", "", 20, 75000m, "Beard");
+        var staff = StaffMember.Create("Bundle test", "bundle-test", "09127654325", "", "Stylist", 5);
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.AddRange(user, haircut, trim, staff);
+            await db.SaveChangesAsync();
+        }
+
+        var create = await _client.PostAsJsonAsync(Endpoint,
+            new CreateAppointmentRequest(user.Id, staff.Id, haircut.Id, date, "11:00",
+                ServiceIds: [haircut.Id, trim.Id]));
+        create.StatusCode.Should().Be(HttpStatusCode.Created);
+        var created = await create.Content.ReadFromJsonAsync<ApiResponseEnvelope<CreateAppointmentResponse>>(JsonOptions);
+        var id = created!.Data.Appointment.Id;
+
+        var read = await _client.GetFromJsonAsync<ApiResponseEnvelope<AppointmentDto>>($"{Endpoint}/{id}", JsonOptions);
+        read!.Data.ServiceName.Should().Be("Bundle haircut + Bundle beard trim");
+        var json = await _client.GetFromJsonAsync<JsonElement>($"{Endpoint}/{id}");
+        json.GetProperty("data").GetProperty("serviceIds").EnumerateArray().Select(value => value.GetGuid())
+            .Should().Equal(haircut.Id, trim.Id);
+
+        var update = await _client.PutAsJsonAsync($"{Endpoint}/{id}",
+            new UpdateAppointmentRequest(staff.Id, haircut.Id, date, "13:00"));
+        update.StatusCode.Should().Be(HttpStatusCode.OK);
+        var rescheduled = await update.Content.ReadFromJsonAsync<ApiResponseEnvelope<AppointmentDto>>(JsonOptions);
+        rescheduled!.Data.ServiceName.Should().Be(read.Data.ServiceName);
+        rescheduled.Data.Price.Should().Be(275000m);
+
+        using var verificationScope = _factory.Services.CreateScope();
+        var persisted = await verificationScope.ServiceProvider.GetRequiredService<AppDbContext>().Appointments.FindAsync(id);
+        persisted!.TimeSlot.EndTime.Should().Be(new TimeOnly(13, 50));
+    }
+
+    [Fact]
     public async Task CreateAppointment_WithValidPayload_Returns201CreatedAndPersistsAppointment()
     {
         // Arrange

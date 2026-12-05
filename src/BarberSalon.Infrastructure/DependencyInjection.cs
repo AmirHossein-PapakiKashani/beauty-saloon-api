@@ -32,6 +32,7 @@ public static class DependencyInjection
         services.AddSingleton<IClock, SystemClock>();
         services.AddSingleton<IOtpGenerator, RandomOtpGenerator>();
         services.AddScoped<ISmsService, SmsService>();
+        services.AddHttpClient<IReminderSender, IppanelReminderSender>(client => client.Timeout = TimeSpan.FromSeconds(15));
 
         services.AddDbContext<AppDbContext>((sp, options) =>
         {

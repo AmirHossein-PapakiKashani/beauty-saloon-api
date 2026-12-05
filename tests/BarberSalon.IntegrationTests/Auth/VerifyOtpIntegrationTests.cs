@@ -81,7 +81,7 @@ public class VerifyOtpIntegrationTests : IClassFixture<BarberSalonWebFactory>
     {
         // Arrange
         var phone = "09124445566";
-        var code = "12345";
+        var code = "43219";
         var now = DateTime.UtcNow;
 
         using (var scope = _factory.Services.CreateScope())
@@ -238,9 +238,11 @@ public class VerifyOtpIntegrationTests : IClassFixture<BarberSalonWebFactory>
                 await db.Users.AddAsync(adminUser);
                 await db.SaveChangesAsync();
             }
+            await db.OtpCodes.AddAsync(OtpCode.Create("09120000000", "43219", DateTime.UtcNow));
+            await db.SaveChangesAsync();
         }
 
-        var request = new VerifyOtpRequest("09120000000", "12345");
+        var request = new VerifyOtpRequest("09120000000", "43219");
 
         // Act
         var response = await _client.PostAsJsonAsync(Endpoint, request);
@@ -273,9 +275,11 @@ public class VerifyOtpIntegrationTests : IClassFixture<BarberSalonWebFactory>
                 await db.Users.AddAsync(customerUser);
                 await db.SaveChangesAsync();
             }
+            await db.OtpCodes.AddAsync(OtpCode.Create("09121234567", "43219", DateTime.UtcNow));
+            await db.SaveChangesAsync();
         }
 
-        var request = new VerifyOtpRequest("09121234567", "12345");
+        var request = new VerifyOtpRequest("09121234567", "43219");
 
         // Act
         var response = await _client.PostAsJsonAsync(Endpoint, request);
@@ -292,6 +296,22 @@ public class VerifyOtpIntegrationTests : IClassFixture<BarberSalonWebFactory>
         envelope.Data.User!.PhoneNumber.Should().Be("09121234567");
         envelope.Data.User.Role.Should().Be("Customer");
         envelope.Data.Token.Should().NotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
+    public async Task VerifyOtp_WithPreviouslyIssuedFixedCode_Returns400()
+    {
+        const string phone = "09129997766";
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await db.OtpCodes.AddAsync(OtpCode.Create(phone, "12345", DateTime.UtcNow));
+            await db.SaveChangesAsync();
+        }
+
+        using var response = await _client.PostAsJsonAsync(Endpoint, new VerifyOtpRequest(phone, "12345"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     private sealed record ApiResponseEnvelope<T>(T? Data, bool Success, string Message);

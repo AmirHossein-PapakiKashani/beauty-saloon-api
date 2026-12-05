@@ -2,11 +2,13 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using BarberSalon.Application.Booking.DTOs;
+using BarberSalon.Domain.Auth.Entities;
 using BarberSalon.Domain.Customers.Entities;
 using BarberSalon.Domain.Booking.Entities;
 using BarberSalon.Domain.Booking.ValueObjects;
 using BarberSalon.Domain.SalonServices.Entities;
 using BarberSalon.Domain.Staff.Entities;
+using BarberSalon.Domain.Staff.Enums;
 using BarberSalon.Infrastructure.Persistence;
 using BarberSalon.IntegrationTests.Helpers;
 using FluentAssertions;
@@ -25,6 +27,42 @@ public sealed class UpdateAppointmentIntegrationTests : IClassFixture<BarberSalo
     {
         _factory = factory;
         _client = factory.GetClient();
+    }
+
+    [Fact]
+    public async Task BookingWrites_RejectOverlappingApprovedLeaveAndAllowAdjacentTime()
+    {
+        var day = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(10));
+        var date = day.ToString("yyyy-MM-dd");
+        var customer = User.Create("09127654322", DateTime.UtcNow);
+        var service = SalonService.Create("Leave test haircut", "", 30, 100000m, "Haircut");
+        var staff = StaffMember.Create("Leave test staff", "leave-test-staff", "09127654323", "", "Stylist", 5);
+        var leave = StaffLeaveRequest.Create(staff.Id, StaffLeaveType.Hourly,
+            day.ToDateTime(new TimeOnly(11, 0), DateTimeKind.Utc),
+            day.ToDateTime(new TimeOnly(12, 0), DateTimeKind.Utc));
+        leave.Approve();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.AddRange(customer, service, staff, leave);
+            await db.SaveChangesAsync();
+        }
+
+        var request = new CreateAppointmentRequest(customer.Id, staff.Id, service.Id, date, "11:30");
+        var blockedCreation = await _client.PostAsJsonAsync("/api/v1/appointments", request);
+        blockedCreation.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var adjacentCreation = await _client.PostAsJsonAsync("/api/v1/appointments", request with { Time = "10:30" });
+        adjacentCreation.StatusCode.Should().Be(HttpStatusCode.Created);
+        var body = await adjacentCreation.Content.ReadFromJsonAsync<JsonElement>();
+        var id = body.GetProperty("data").GetProperty("appointment").GetProperty("id").GetGuid();
+
+        var blockedUpdate = await _client.PutAsJsonAsync($"/api/v1/appointments/{id}",
+            new UpdateAppointmentRequest(staff.Id, service.Id, date, "11:00"));
+        blockedUpdate.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var adjacentUpdate = await _client.PutAsJsonAsync($"/api/v1/appointments/{id}",
+            new UpdateAppointmentRequest(staff.Id, service.Id, date, "12:00"));
+        adjacentUpdate.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]

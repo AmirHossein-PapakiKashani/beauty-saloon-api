@@ -9,6 +9,8 @@ public sealed class LoyaltyAccountConfiguration : IEntityTypeConfiguration<Loyal
     public void Configure(EntityTypeBuilder<LoyaltyAccount> builder)
     {
         builder.HasKey(l => l.Id);
+        builder.Property(l => l.PointsBalance).IsConcurrencyToken();
+        builder.Property(l => l.LifetimePoints).IsConcurrencyToken();
         builder.Property(l => l.Tier).HasMaxLength(50).IsRequired();
         builder.Property(l => l.ReferralCode).HasMaxLength(50).IsRequired();
 

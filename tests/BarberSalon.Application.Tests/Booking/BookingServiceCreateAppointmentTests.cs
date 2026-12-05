@@ -13,6 +13,7 @@ using BarberSalon.Domain.Booking.Enums;
 using BarberSalon.Domain.Booking.ValueObjects;
 using BarberSalon.Domain.SalonServices.Entities;
 using BarberSalon.Domain.Staff.Entities;
+using BarberSalon.Domain.Staff.Enums;
 using FluentAssertions;
 using NSubstitute;
 using Xunit;
@@ -72,6 +73,65 @@ public class BookingServiceCreateAppointmentTests
             _userRepository,
             _unitOfWork,
             _clock);
+    }
+
+    [Fact]
+    public async Task CreateAppointmentAsync_WithApprovedLeave_RejectsBooking()
+    {
+        var start = new DateTime(2026, 9, 10, 10, 0, 0, DateTimeKind.Utc);
+        var leave = StaffLeaveRequest.Create(_staff.Id, StaffLeaveType.Hourly, start, start.AddHours(1));
+        leave.Approve();
+        var leaveRepository = Substitute.For<IStaffLeaveRequestRepository>();
+        leaveRepository.GetApprovedByStaffAndDateRangeAsync(_staff.Id, start, start.AddMinutes(30), Arg.Any<CancellationToken>())
+            .Returns(new List<StaffLeaveRequest> { leave });
+        var service = new BookingService(
+            _appointmentRepository, _staffRepository, _salonServiceRepository,
+            _userRepository, _unitOfWork, _clock, leaveRepository);
+        var request = new CreateAppointmentRequest(_customer.Id, _staff.Id, _salonService.Id, _validDateStr, _validTimeStr);
+
+        await FluentActions.Awaiting(() => service.CreateAppointmentAsync(request))
+            .Should().ThrowAsync<ValidationException>().WithMessage("*approved leave*");
+        await _appointmentRepository.DidNotReceive().AddAsync(Arg.Any<Appointment>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task UpdateAppointmentAsync_WithUnassignedService_RejectsReschedule()
+    {
+        var date = new DateOnly(2026, 9, 10);
+        var appointment = Appointment.Create(_customer.Id, _staff.Id, _salonService.Id,
+            TimeSlot.Create(date, new TimeOnly(9, 0), new TimeOnly(9, 30)), _salonService.Price);
+        var otherService = SalonService.Create("Beard trim", "", 30, 100000m, "Beard");
+        _salonServiceRepository.GetByIdAsync(otherService.Id, Arg.Any<CancellationToken>()).Returns(otherService);
+        _appointmentRepository.GetByIdAsync(appointment.Id, Arg.Any<CancellationToken>()).Returns(appointment);
+        var request = new UpdateAppointmentRequest(_staff.Id, otherService.Id, _validDateStr, _validTimeStr);
+
+        await FluentActions.Awaiting(() => _service.UpdateAppointmentAsync(appointment.Id, request))
+            .Should().ThrowAsync<ValidationException>().WithMessage("*does not perform*");
+        _appointmentRepository.DidNotReceive().Update(Arg.Any<Appointment>());
+    }
+
+    [Fact]
+    public async Task CreateAppointmentAsync_WithMultipleServices_PreservesNamesWhenReadBack()
+    {
+        var extraService = SalonService.Create("Beard trim", "", 15, 80000m, "Beard");
+        var staff = StaffMember.Create("Both services", "both-services", "09123334457", "", "Stylist", 5,
+            serviceIds: [_salonService.Id, extraService.Id]);
+        _staffRepository.GetByIdAsync(staff.Id, Arg.Any<CancellationToken>()).Returns(staff);
+        _salonServiceRepository.GetByIdAsync(extraService.Id, Arg.Any<CancellationToken>()).Returns(extraService);
+        _appointmentRepository.GetByStaffAndDateAsync(staff.Id, Arg.Any<DateOnly>(), Arg.Any<CancellationToken>())
+            .Returns(new List<Appointment>());
+        Appointment persisted = null!;
+        await _appointmentRepository.AddAsync(
+            Arg.Do<Appointment>(appointment => persisted = appointment), Arg.Any<CancellationToken>());
+        var request = new CreateAppointmentRequest(_customer.Id, staff.Id, _salonService.Id, _validDateStr, _validTimeStr,
+            ServiceIds: [_salonService.Id, extraService.Id]);
+
+        var created = await _service.CreateAppointmentAsync(request);
+        _appointmentRepository.GetByIdAsync(created.Appointment.Id, Arg.Any<CancellationToken>()).Returns(persisted);
+
+        var read = await _service.GetByIdAsync(created.Appointment.Id);
+
+        read.ServiceName.Should().Be($"{_salonService.Name} + {extraService.Name}");
     }
 
     [Fact]

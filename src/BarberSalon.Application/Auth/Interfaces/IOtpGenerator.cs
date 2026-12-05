@@ -5,6 +5,9 @@ namespace BarberSalon.Application.Auth.Interfaces;
 /// </summary>
 public interface IOtpGenerator
 {
+    /// <summary>The retired test code that cannot be issued or accepted.</summary>
+    public const string RetiredFixedCode = "12345";
+
     /// <summary>
     /// Generates a 5-digit numeric OTP code.
     /// </summary>

@@ -154,12 +154,13 @@ public sealed class StaffService
             request.Specialties,
             request.Services,
             request.UserId,
-            request.WorkingHoursJson,
+            request.WorkingHoursJson ?? member.WorkingHoursJson,
             request.ServicePrices);
 
-        if (request.DefaultCommissionRate >= 0)
+        if (request.DefaultCommissionRate.HasValue || request.ServiceCommissionRates != null)
         {
-            member.SetCommissionRates(request.DefaultCommissionRate, request.ServiceCommissionRates);
+            member.SetCommissionRates(request.DefaultCommissionRate ?? member.DefaultCommissionRate,
+                request.ServiceCommissionRates ?? member.ServiceCommissionRates);
         }
 
         if (request.AvatarUrl != null)
