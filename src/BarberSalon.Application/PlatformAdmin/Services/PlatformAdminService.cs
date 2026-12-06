@@ -171,16 +171,7 @@ public sealed class PlatformAdminService
             query = query.Where(sl => sl.IsActive == isActive.Value);
         }
 
-        return query.Select(sl => new PlatformSalonDto(
-            sl.Id,
-            sl.Name,
-            sl.Slug,
-            sl.PhoneNumber,
-            sl.Address,
-            sl.Description,
-            sl.OwnerUserId,
-            sl.IsActive,
-            sl.CreatedAt)).ToList();
+        return query.Select(MapSalon).ToList();
     }
 
     public async Task<PlatformSalonDto> CreateSalonAsync(CreatePlatformSalonRequest request, CancellationToken ct = default)
@@ -199,20 +190,16 @@ public sealed class PlatformAdminService
             request.Address,
             _clock.UtcNow,
             request.OwnerUserId,
-            request.Description);
+            request.Description,
+            request.LogoUrl,
+            request.CoverImageUrl,
+            request.ImageUrls,
+            request.Latitude,
+            request.Longitude);
 
         await _salonRepository.AddAsync(salon, ct);
 
-        return new PlatformSalonDto(
-            salon.Id,
-            salon.Name,
-            salon.Slug,
-            salon.PhoneNumber,
-            salon.Address,
-            salon.Description,
-            salon.OwnerUserId,
-            salon.IsActive,
-            salon.CreatedAt);
+        return MapSalon(salon);
     }
 
     public async Task<PlatformSalonDto> UpdateSalonAsync(Guid salonId, UpdatePlatformSalonRequest request, CancellationToken ct = default)
@@ -223,19 +210,31 @@ public sealed class PlatformAdminService
         var salon = await _salonRepository.GetByIdAsync(salonId, ct)
             ?? throw new NotFoundException(nameof(Salon), salonId);
 
-        salon.UpdateDetails(request.Name, request.PhoneNumber, request.Address, request.Description);
+        if (request.LogoUrl != null
+            || request.CoverImageUrl != null
+            || request.ImageUrls != null
+            || request.Latitude.HasValue
+            || request.Longitude.HasValue)
+        {
+            salon.UpdateProfile(
+                request.Name,
+                request.PhoneNumber,
+                request.Address,
+                request.Description,
+                request.LogoUrl ?? salon.LogoUrl,
+                request.CoverImageUrl ?? salon.CoverImageUrl,
+                request.ImageUrls ?? salon.ImageUrls.ToList(),
+                request.Latitude ?? salon.Latitude,
+                request.Longitude ?? salon.Longitude);
+        }
+        else
+        {
+            salon.UpdateDetails(request.Name, request.PhoneNumber, request.Address, request.Description);
+        }
+
         await _salonRepository.UpdateAsync(salon, ct);
 
-        return new PlatformSalonDto(
-            salon.Id,
-            salon.Name,
-            salon.Slug,
-            salon.PhoneNumber,
-            salon.Address,
-            salon.Description,
-            salon.OwnerUserId,
-            salon.IsActive,
-            salon.CreatedAt);
+        return MapSalon(salon);
     }
 
     public async Task<PlatformSalonDto> ToggleSalonStatusAsync(Guid salonId, bool isActive, CancellationToken ct = default)
@@ -250,17 +249,24 @@ public sealed class PlatformAdminService
 
         await _salonRepository.UpdateAsync(salon, ct);
 
-        return new PlatformSalonDto(
-            salon.Id,
-            salon.Name,
-            salon.Slug,
-            salon.PhoneNumber,
-            salon.Address,
-            salon.Description,
-            salon.OwnerUserId,
-            salon.IsActive,
-            salon.CreatedAt);
+        return MapSalon(salon);
     }
+
+    private static PlatformSalonDto MapSalon(Salon salon) => new(
+        salon.Id,
+        salon.Name,
+        salon.Slug,
+        salon.PhoneNumber,
+        salon.Address,
+        salon.Description,
+        salon.OwnerUserId,
+        salon.IsActive,
+        salon.CreatedAt,
+        salon.LogoUrl,
+        salon.CoverImageUrl,
+        salon.ImageUrls.ToList(),
+        salon.Latitude,
+        salon.Longitude);
 
     public async Task<IReadOnlyList<ActiveSessionUserDto>> GetActiveMonitoringAsync(int limit = 50, CancellationToken ct = default)
     {

@@ -56,6 +56,9 @@ public sealed class StaffMember : BaseEntity
     /// <summary>Optional linked User identifier for authentication.</summary>
     public Guid? UserId { get; private set; }
 
+    /// <summary>Optional identifier of the salon this staff member belongs to.</summary>
+    public Guid? SalonId { get; private set; }
+
     /// <summary>Weekly working hours represented as JSON.</summary>
     public string WorkingHoursJson { get; private set; } = string.Empty;
 
@@ -221,6 +224,17 @@ public sealed class StaffMember : BaseEntity
     public void LinkUser(Guid userId)
     {
         UserId = userId;
+        Touch();
+    }
+
+    /// <summary>Associates this staff member with a specific salon.</summary>
+    /// <exception cref="DomainException">Thrown when <paramref name="salonId"/> is <see cref="Guid.Empty"/>.</exception>
+    public void AssignToSalon(Guid? salonId)
+    {
+        if (salonId == Guid.Empty)
+            throw new DomainException("Salon identifier cannot be empty.");
+
+        SalonId = salonId;
         Touch();
     }
 

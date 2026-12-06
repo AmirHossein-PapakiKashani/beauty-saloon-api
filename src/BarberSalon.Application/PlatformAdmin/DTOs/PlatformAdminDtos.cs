@@ -31,7 +31,12 @@ public record PlatformSalonDto(
     string? Description,
     Guid? OwnerUserId,
     bool IsActive,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    string? LogoUrl = null,
+    string? CoverImageUrl = null,
+    List<string>? ImageUrls = null,
+    double? Latitude = null,
+    double? Longitude = null);
 
 public record CreatePlatformSalonRequest(
     string Name,
@@ -39,13 +44,23 @@ public record CreatePlatformSalonRequest(
     string PhoneNumber,
     string Address,
     string? Description,
-    Guid? OwnerUserId);
+    Guid? OwnerUserId,
+    string? LogoUrl = null,
+    string? CoverImageUrl = null,
+    List<string>? ImageUrls = null,
+    double? Latitude = null,
+    double? Longitude = null);
 
 public record UpdatePlatformSalonRequest(
     string Name,
     string PhoneNumber,
     string Address,
-    string? Description);
+    string? Description,
+    string? LogoUrl = null,
+    string? CoverImageUrl = null,
+    List<string>? ImageUrls = null,
+    double? Latitude = null,
+    double? Longitude = null);
 
 public record ActiveSessionUserDto(
     Guid Id,

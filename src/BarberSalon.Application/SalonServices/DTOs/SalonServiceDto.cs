@@ -12,5 +12,6 @@ public record SalonServiceDto(
     DateTime CreatedAt,
     DateTime UpdatedAt,
     decimal? MinPrice = null,
-    decimal? MaxPrice = null
+    decimal? MaxPrice = null,
+    Guid? SalonId = null
 );

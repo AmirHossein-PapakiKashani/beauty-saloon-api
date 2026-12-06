@@ -105,7 +105,20 @@ public static class DbSeeder
                         ""CreatedAt"" timestamp with time zone NOT NULL,
                         ""UpdatedAt"" timestamp with time zone NOT NULL
                     );",
-        @"CREATE UNIQUE INDEX IF NOT EXISTS ""IX_Salons_Slug"" ON ""Salons"" (""Slug"");"
+        @"CREATE UNIQUE INDEX IF NOT EXISTS ""IX_Salons_Slug"" ON ""Salons"" (""Slug"");",
+        @"ALTER TABLE IF EXISTS ""Salons"" ADD COLUMN IF NOT EXISTS ""OwnerUserId"" uuid;",
+        @"ALTER TABLE IF EXISTS ""Salons"" ADD COLUMN IF NOT EXISTS ""LogoUrl"" character varying(500);",
+        @"ALTER TABLE IF EXISTS ""Salons"" ADD COLUMN IF NOT EXISTS ""CoverImageUrl"" character varying(500);",
+        @"ALTER TABLE IF EXISTS ""Salons"" ADD COLUMN IF NOT EXISTS ""ImageUrls"" text;",
+        @"ALTER TABLE IF EXISTS ""Salons"" ADD COLUMN IF NOT EXISTS ""Latitude"" double precision;",
+        @"ALTER TABLE IF EXISTS ""Salons"" ADD COLUMN IF NOT EXISTS ""Longitude"" double precision;",
+        @"ALTER TABLE IF EXISTS ""Salons"" ALTER COLUMN ""Description"" TYPE character varying(2000);",
+        @"ALTER TABLE IF EXISTS ""SalonServices"" ADD COLUMN IF NOT EXISTS ""SalonId"" uuid;",
+        @"CREATE INDEX IF NOT EXISTS ""IX_SalonServices_SalonId"" ON ""SalonServices"" (""SalonId"");",
+        @"ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""SalonId"" uuid;",
+        @"CREATE INDEX IF NOT EXISTS ""IX_StaffMembers_SalonId"" ON ""StaffMembers"" (""SalonId"");",
+        @"ALTER TABLE IF EXISTS ""PortfolioItems"" ADD COLUMN IF NOT EXISTS ""SalonId"" uuid;",
+        @"CREATE INDEX IF NOT EXISTS ""IX_PortfolioItems_SalonId"" ON ""PortfolioItems"" (""SalonId"");"
     };
 
     public static async Task<List<string>> ExecuteEvolutionStatementsAsync(AppDbContext context,

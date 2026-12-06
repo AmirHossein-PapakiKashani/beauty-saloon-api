@@ -20,6 +20,9 @@ public class SalonRepository : ISalonRepository
 
     public async Task<Salon?> GetBySlugAsync(string slug, CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(slug))
+            return null;
+
         var normalized = slug.Trim().ToLowerInvariant();
         return await _context.Salons.FirstOrDefaultAsync(s => s.Slug == normalized, ct);
     }
@@ -48,6 +51,9 @@ public class SalonRepository : ISalonRepository
 
     public async Task<bool> SlugExistsAsync(string slug, Guid? excludeId = null, CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(slug))
+            return false;
+
         var normalized = slug.Trim().ToLowerInvariant();
         return await _context.Salons.AnyAsync(s => s.Slug == normalized && (!excludeId.HasValue || s.Id != excludeId.Value), ct);
     }

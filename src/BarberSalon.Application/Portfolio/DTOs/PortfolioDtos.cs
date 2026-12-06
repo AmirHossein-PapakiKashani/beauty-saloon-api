@@ -11,7 +11,8 @@ public sealed record PortfolioItemDto(
     DateTime CreatedAt,
     int LikesCount = 0,
     bool IsFeatured = false,
-    bool IsPublished = true
+    bool IsPublished = true,
+    Guid? SalonId = null
 );
 
 public sealed record CreatePortfolioItemRequest(
@@ -20,7 +21,8 @@ public sealed record CreatePortfolioItemRequest(
     string BeforeImageUrl,
     string AfterImageUrl,
     string? Description = null,
-    Guid? StaffId = null
+    Guid? StaffId = null,
+    Guid? SalonId = null
 );
 
 public sealed record UpdatePortfolioItemRequest(
@@ -29,6 +31,7 @@ public sealed record UpdatePortfolioItemRequest(
     string BeforeImageUrl,
     string AfterImageUrl,
     string? Description = null,
-    Guid? StaffId = null
+    Guid? StaffId = null,
+    Guid? SalonId = null
 );
 

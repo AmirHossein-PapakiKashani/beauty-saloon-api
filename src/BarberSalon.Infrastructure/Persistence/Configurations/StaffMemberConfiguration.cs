@@ -80,6 +80,12 @@ public sealed class StaffMemberConfiguration : IEntityTypeConfiguration<StaffMem
         builder.HasIndex(s => s.IsActive)
             .HasDatabaseName("IX_StaffMembers_IsActive");
 
+        builder.Property(s => s.SalonId)
+            .IsRequired(false);
+
+        builder.HasIndex(s => s.SalonId)
+            .HasDatabaseName("IX_StaffMembers_SalonId");
+
         builder.ToTable("StaffMembers");
     }
 }

@@ -1,5 +1,8 @@
 using BarberSalon.Domain.Common;
+using BarberSalon.Domain.Portfolio.Entities;
+using BarberSalon.Domain.SalonServices.Entities;
 using BarberSalon.Domain.Salons.Entities;
+using BarberSalon.Domain.Staff.Entities;
 using FluentAssertions;
 using Xunit;
 
@@ -89,5 +92,148 @@ public class SalonTests
         salon.Address.Should().Be("New Address");
         salon.Description.Should().Be("New Desc");
         salon.UpdatedAt.Should().BeOnOrAfter(now);
+    }
+
+    [Fact]
+    public void Create_WithMediaAndCoordinates_ShouldInitializeMediaAndLocation()
+    {
+        var now = DateTime.UtcNow;
+        var salon = Salon.Create(
+            "Luminous Beauty",
+            "luminous",
+            "02188889999",
+            "Tehran, Jordan",
+            now,
+            null,
+            "Full luxury salon",
+            "https://cdn.example.com/logo.png",
+            "https://cdn.example.com/cover.jpg",
+            new List<string> { " https://cdn.example.com/1.jpg ", "", "https://cdn.example.com/2.jpg" },
+            35.7575,
+            51.4100);
+
+        salon.LogoUrl.Should().Be("https://cdn.example.com/logo.png");
+        salon.CoverImageUrl.Should().Be("https://cdn.example.com/cover.jpg");
+        salon.ImageUrls.Should().Equal("https://cdn.example.com/1.jpg", "https://cdn.example.com/2.jpg");
+        salon.Latitude.Should().Be(35.7575);
+        salon.Longitude.Should().Be(51.4100);
+    }
+
+    [Theory]
+    [InlineData(35.7, null)]
+    [InlineData(null, 51.4)]
+    [InlineData(-90.1, 51.4)]
+    [InlineData(90.1, 51.4)]
+    [InlineData(35.7, -180.1)]
+    [InlineData(35.7, 180.1)]
+    [InlineData(double.NaN, 51.4)]
+    [InlineData(35.7, double.PositiveInfinity)]
+    public void Create_WithInvalidCoordinates_ShouldThrowDomainException(double? lat, double? lng)
+    {
+        var act = () => Salon.Create(
+            "Luminous",
+            "luminous",
+            "02188889999",
+            "Tehran",
+            DateTime.UtcNow,
+            latitude: lat,
+            longitude: lng);
+
+        act.Should().Throw<DomainException>();
+    }
+
+    [Fact]
+    public void Create_WithTooManyGalleryImages_ShouldThrowDomainException()
+    {
+        var images = Enumerable.Range(1, 21)
+            .Select(i => $"https://cdn.example.com/{i}.jpg")
+            .ToList();
+
+        var act = () => Salon.Create(
+            "Luminous",
+            "luminous",
+            "02188889999",
+            "Tehran",
+            DateTime.UtcNow,
+            imageUrls: images);
+
+        act.Should().Throw<DomainException>();
+    }
+
+    [Fact]
+    public void UpdateProfile_ShouldUpdateAllFieldsIncludingMediaAndLocation()
+    {
+        var now = DateTime.UtcNow;
+        var salon = Salon.Create("Luminous", "luminous", "021111", "Old Address", now);
+
+        salon.UpdateProfile(
+            "Luminous VIP",
+            "021222",
+            "Tehran, Elahieh",
+            "Updated description",
+            "https://cdn.example.com/new-logo.png",
+            "https://cdn.example.com/new-cover.jpg",
+            new List<string> { "https://cdn.example.com/g1.jpg" },
+            35.7900,
+            51.4300);
+
+        salon.Name.Should().Be("Luminous VIP");
+        salon.PhoneNumber.Should().Be("021222");
+        salon.Address.Should().Be("Tehran, Elahieh");
+        salon.Description.Should().Be("Updated description");
+        salon.LogoUrl.Should().Be("https://cdn.example.com/new-logo.png");
+        salon.CoverImageUrl.Should().Be("https://cdn.example.com/new-cover.jpg");
+        salon.ImageUrls.Should().Equal("https://cdn.example.com/g1.jpg");
+        salon.Latitude.Should().Be(35.7900);
+        salon.Longitude.Should().Be(51.4300);
+    }
+
+    [Fact]
+    public void UpdateDetails_ShouldPreserveExistingMediaAndLocation()
+    {
+        var salon = Salon.Create(
+            "Luminous",
+            "luminous",
+            "021111",
+            "Old Address",
+            DateTime.UtcNow,
+            logoUrl: "https://cdn.example.com/logo.png",
+            coverImageUrl: "https://cdn.example.com/cover.jpg",
+            imageUrls: new List<string> { "https://cdn.example.com/1.jpg" },
+            latitude: 35.7,
+            longitude: 51.4);
+
+        salon.UpdateDetails("New Name", "021222", "New Address", "New Desc");
+
+        salon.LogoUrl.Should().Be("https://cdn.example.com/logo.png");
+        salon.CoverImageUrl.Should().Be("https://cdn.example.com/cover.jpg");
+        salon.ImageUrls.Should().Equal("https://cdn.example.com/1.jpg");
+        salon.Latitude.Should().Be(35.7);
+        salon.Longitude.Should().Be(51.4);
+    }
+
+    [Fact]
+    public void AssignToSalon_OnServiceStaffPortfolio_ShouldSetOrClearSalonId()
+    {
+        var salonId = Guid.NewGuid();
+        var service = SalonService.Create("Haircut", "Desc", 30, 100000m, "haircut");
+        var staff = StaffMember.Create("Ali", "ali", "09121111111", "Bio", "Stylist", 5);
+        var portfolio = PortfolioItem.Create("Fade", "haircut", "/b.jpg", "/a.jpg");
+
+        service.AssignToSalon(salonId);
+        staff.AssignToSalon(salonId);
+        portfolio.AssignToSalon(salonId);
+
+        service.SalonId.Should().Be(salonId);
+        staff.SalonId.Should().Be(salonId);
+        portfolio.SalonId.Should().Be(salonId);
+
+        var actService = () => service.AssignToSalon(Guid.Empty);
+        var actStaff = () => staff.AssignToSalon(Guid.Empty);
+        var actPortfolio = () => portfolio.AssignToSalon(Guid.Empty);
+
+        actService.Should().Throw<DomainException>();
+        actStaff.Should().Throw<DomainException>();
+        actPortfolio.Should().Throw<DomainException>();
     }
 }

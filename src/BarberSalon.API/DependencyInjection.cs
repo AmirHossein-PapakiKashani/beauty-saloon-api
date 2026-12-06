@@ -10,6 +10,7 @@ using BarberSalon.Application.Portfolio.Services;
 using BarberSalon.Application.Reminders.Services;
 using BarberSalon.Application.Reviews.Services;
 using BarberSalon.Application.SalonServices.Services;
+using BarberSalon.Application.Salons.Services;
 using BarberSalon.Application.Staff.Interfaces;
 using BarberSalon.Application.Staff.Services;
 using BarberSalon.Application.StaffPerformance.Services;
@@ -64,6 +65,7 @@ public static class DependencyInjection
         services.AddScoped<ReminderService>();
         services.AddScoped<DashboardService>();
         services.AddScoped<ReviewService>();
+        services.AddScoped<SalonProfileService>();
         services.AddScoped<SalonServiceManager>();
         services.AddScoped<StaffService>();
         services.AddScoped<StaffPerformanceService>();

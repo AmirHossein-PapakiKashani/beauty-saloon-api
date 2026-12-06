@@ -46,4 +46,34 @@ public class SalonRepositoryTests
         exists.Should().BeTrue();
         otherExists.Should().BeFalse();
     }
+
+    [Fact]
+    public async Task AddAndGetBySlugAsync_ShouldPersistMediaAndLocation()
+    {
+        var context = CreateContext();
+        var repo = new SalonRepository(context);
+        var salon = Salon.Create(
+            "Luminous Salon",
+            "Luminous-Salon",
+            "02188887777",
+            "Tehran, Jordan",
+            DateTime.UtcNow,
+            description: "Luxury salon",
+            logoUrl: "https://cdn.example.com/logo.png",
+            coverImageUrl: "https://cdn.example.com/cover.jpg",
+            imageUrls: new List<string> { "https://cdn.example.com/1.jpg", "https://cdn.example.com/2.jpg" },
+            latitude: 35.7575,
+            longitude: 51.4100);
+
+        await repo.AddAsync(salon);
+
+        var fetched = await repo.GetBySlugAsync("luminous-salon");
+
+        fetched.Should().NotBeNull();
+        fetched!.LogoUrl.Should().Be("https://cdn.example.com/logo.png");
+        fetched.CoverImageUrl.Should().Be("https://cdn.example.com/cover.jpg");
+        fetched.ImageUrls.Should().Equal("https://cdn.example.com/1.jpg", "https://cdn.example.com/2.jpg");
+        fetched.Latitude.Should().Be(35.7575);
+        fetched.Longitude.Should().Be(51.4100);
+    }
 }

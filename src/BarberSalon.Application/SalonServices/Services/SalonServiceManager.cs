@@ -95,6 +95,11 @@ public sealed class SalonServiceManager
             request.Price,
             request.Category);
 
+        if (request.SalonId.HasValue)
+        {
+            service.AssignToSalon(request.SalonId.Value);
+        }
+
         await _repository.AddAsync(service, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -131,6 +136,11 @@ public sealed class SalonServiceManager
             service.SetActive(request.IsActive.Value);
         }
 
+        if (request.SalonId.HasValue)
+        {
+            service.AssignToSalon(request.SalonId.Value);
+        }
+
         _repository.Update(service);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -153,7 +163,7 @@ public sealed class SalonServiceManager
 
     // ─── Private Helpers ────────────────────────────────────────────────────
 
-    private static SalonServiceDto MapToDto(SalonService s, List<StaffMember>? activeStaff = null)
+    internal static SalonServiceDto MapToDto(SalonService s, List<StaffMember>? activeStaff = null)
     {
         decimal minPrice = s.Price;
         decimal maxPrice = s.Price;
@@ -180,7 +190,8 @@ public sealed class SalonServiceManager
             s.CreatedAt,
             s.UpdatedAt,
             minPrice,
-            maxPrice
+            maxPrice,
+            s.SalonId
         );
     }
 }

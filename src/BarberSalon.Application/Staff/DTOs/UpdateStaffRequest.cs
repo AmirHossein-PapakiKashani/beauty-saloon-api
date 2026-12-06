@@ -17,5 +17,6 @@ public record UpdateStaffRequest(
     Dictionary<Guid, decimal>? ServicePrices = null,
     string? AvatarUrl = null,
     decimal? DefaultCommissionRate = null,
-    Dictionary<Guid, decimal>? ServiceCommissionRates = null
+    Dictionary<Guid, decimal>? ServiceCommissionRates = null,
+    Guid? SalonId = null
 );

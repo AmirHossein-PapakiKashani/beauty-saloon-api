@@ -26,6 +26,9 @@ public sealed class SalonService : BaseEntity
     /// <summary>Whether the service is active and bookable. False means archived.</summary>
     public bool IsActive { get; private set; }
 
+    /// <summary>Optional identifier of the salon offering this service.</summary>
+    public Guid? SalonId { get; private set; }
+
     // Private parameterless constructor required by EF Core
     private SalonService() { }
 
@@ -115,6 +118,17 @@ public sealed class SalonService : BaseEntity
     public void Activate()
     {
         IsActive = true;
+        Touch();
+    }
+
+    /// <summary>Associates this service with a specific salon.</summary>
+    /// <exception cref="DomainException">Thrown when <paramref name="salonId"/> is <see cref="Guid.Empty"/>.</exception>
+    public void AssignToSalon(Guid? salonId)
+    {
+        if (salonId == Guid.Empty)
+            throw new DomainException("Salon identifier cannot be empty.");
+
+        SalonId = salonId;
         Touch();
     }
 

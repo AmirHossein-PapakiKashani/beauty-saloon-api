@@ -7,5 +7,6 @@ public record UpdateSalonServiceRequest(
     int DurationMinutes,
     decimal Price,
     string Category,
-    bool? IsActive = null
+    bool? IsActive = null,
+    Guid? SalonId = null
 );

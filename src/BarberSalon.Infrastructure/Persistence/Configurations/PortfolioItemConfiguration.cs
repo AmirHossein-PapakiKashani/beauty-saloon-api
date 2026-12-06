@@ -17,6 +17,8 @@ public sealed class PortfolioItemConfiguration : IEntityTypeConfiguration<Portfo
 
         builder.HasIndex(p => p.Category);
         builder.HasIndex(p => p.StaffId);
+        builder.Property(p => p.SalonId).IsRequired(false);
+        builder.HasIndex(p => p.SalonId);
 
         builder.ToTable("PortfolioItems");
     }

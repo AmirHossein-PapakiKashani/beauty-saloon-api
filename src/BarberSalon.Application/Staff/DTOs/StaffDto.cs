@@ -22,5 +22,6 @@ public record StaffDto(
     Dictionary<Guid, decimal>? ServicePrices = null,
     string? AvatarUrl = null,
     decimal DefaultCommissionRate = 0m,
-    Dictionary<Guid, decimal>? ServiceCommissionRates = null
+    Dictionary<Guid, decimal>? ServiceCommissionRates = null,
+    Guid? SalonId = null
 );

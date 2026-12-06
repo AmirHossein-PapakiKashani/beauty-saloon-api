@@ -123,6 +123,11 @@ public sealed class StaffService
             member.UpdateSelfProfile(request.Bio, request.AvatarUrl);
         }
 
+        if (request.SalonId.HasValue)
+        {
+            member.AssignToSalon(request.SalonId.Value);
+        }
+
         await _repository.AddAsync(member, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -166,6 +171,11 @@ public sealed class StaffService
         if (request.AvatarUrl != null)
         {
             member.UpdateSelfProfile(request.Bio, request.AvatarUrl);
+        }
+
+        if (request.SalonId.HasValue)
+        {
+            member.AssignToSalon(request.SalonId.Value);
         }
 
         _repository.Update(member);
@@ -287,7 +297,7 @@ public sealed class StaffService
         await _unitOfWork.SaveChangesAsync(cancellationToken);
     }
 
-    private static StaffDto MapToDto(StaffMember s) => new(
+    internal static StaffDto MapToDto(StaffMember s) => new(
         s.Id,
         s.Slug,
         s.FullName,
@@ -305,6 +315,7 @@ public sealed class StaffService
         s.ServicePrices,
         s.AvatarUrl,
         s.DefaultCommissionRate,
-        s.ServiceCommissionRates
+        s.ServiceCommissionRates,
+        s.SalonId
     );
 }

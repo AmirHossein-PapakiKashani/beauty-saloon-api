@@ -12,6 +12,7 @@ public sealed class PortfolioItem : BaseEntity
     public string AfterImageUrl { get; private set; } = string.Empty;
     public string? Description { get; private set; }
     public Guid? StaffId { get; private set; }
+    public Guid? SalonId { get; private set; }
     public int LikesCount { get; private set; }
     public bool IsFeatured { get; private set; }
     public bool IsPublished { get; private set; } = true;
@@ -31,6 +32,17 @@ public sealed class PortfolioItem : BaseEntity
     public void TogglePublished()
     {
         IsPublished = !IsPublished;
+        Touch();
+    }
+
+    /// <summary>Associates this portfolio item with a specific salon.</summary>
+    /// <exception cref="DomainException">Thrown when <paramref name="salonId"/> is <see cref="Guid.Empty"/>.</exception>
+    public void AssignToSalon(Guid? salonId)
+    {
+        if (salonId == Guid.Empty)
+            throw new DomainException("Salon identifier cannot be empty.");
+
+        SalonId = salonId;
         Touch();
     }
 

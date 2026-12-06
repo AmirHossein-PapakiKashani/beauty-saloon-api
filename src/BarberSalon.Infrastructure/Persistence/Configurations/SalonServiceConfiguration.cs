@@ -34,6 +34,12 @@ public sealed class SalonServiceConfiguration : IEntityTypeConfiguration<SalonSe
         builder.HasIndex(s => s.IsActive)
             .HasDatabaseName("IX_SalonServices_IsActive");
 
+        builder.Property(s => s.SalonId)
+            .IsRequired(false);
+
+        builder.HasIndex(s => s.SalonId)
+            .HasDatabaseName("IX_SalonServices_SalonId");
+
         builder.ToTable("SalonServices");
     }
 }

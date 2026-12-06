@@ -6,5 +6,6 @@ public record CreateSalonServiceRequest(
     string Description,
     int DurationMinutes,
     decimal Price,
-    string Category
+    string Category,
+    Guid? SalonId = null
 );
