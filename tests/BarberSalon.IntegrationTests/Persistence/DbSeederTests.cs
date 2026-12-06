@@ -85,6 +85,8 @@ public class DbSeederTests
         // Assert: When explicitly enabled, demo data is populated
         Assert.NotEmpty(await context.SalonServices.ToListAsync());
         Assert.NotEmpty(await context.StaffMembers.ToListAsync());
+        Assert.Equal(4, await context.Salons.CountAsync());
+        Assert.NotEmpty(await context.SalonHours.ToListAsync());
     }
 
     [Fact]

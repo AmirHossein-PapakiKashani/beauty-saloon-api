@@ -1,10 +1,14 @@
+using BarberSalon.Application.Booking.Interfaces;
 using BarberSalon.Application.Common.Exceptions;
+using BarberSalon.Application.Common.Interfaces;
 using BarberSalon.Application.Portfolio.Interfaces;
 using BarberSalon.Application.Reviews.Interfaces;
 using BarberSalon.Application.SalonServices.Interfaces;
 using BarberSalon.Application.Salons.DTOs;
+using BarberSalon.Application.Salons.Interfaces;
 using BarberSalon.Application.Salons.Services;
 using BarberSalon.Application.Staff.Interfaces;
+using BarberSalon.Domain.Booking.Entities;
 using BarberSalon.Domain.Portfolio.Entities;
 using BarberSalon.Domain.Reviews.Entities;
 using BarberSalon.Domain.SalonServices.Entities;
@@ -24,9 +28,28 @@ public class SalonProfileServiceTests
     private readonly IStaffRepository _staffRepo = Substitute.For<IStaffRepository>();
     private readonly IPortfolioRepository _portfolioRepo = Substitute.For<IPortfolioRepository>();
     private readonly IReviewRepository _reviewRepo = Substitute.For<IReviewRepository>();
+    private readonly ISalonHourRepository _salonHourRepo = Substitute.For<ISalonHourRepository>();
+    private readonly IAppointmentRepository _appointmentRepo = Substitute.For<IAppointmentRepository>();
+    private readonly IClock _clock = Substitute.For<IClock>();
+    private readonly ISalonCache _salonCache = Substitute.For<ISalonCache>();
 
     private SalonProfileService CreateService() =>
         new(_salonRepo, _serviceRepo, _staffRepo, _portfolioRepo, _reviewRepo);
+
+    private SalonProfileService CreateFullService(DateTime? utcNow = null)
+    {
+        _clock.UtcNow.Returns(utcNow ?? new DateTime(2026, 11, 14, 10, 0, 0, DateTimeKind.Utc)); // Saturday 13:30 Tehran
+        _salonHourRepo.GetBySalonIdAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<SalonHour>());
+        _salonHourRepo.GetBySalonIdsAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<SalonHour>());
+        _appointmentRepo.GetByDateAsync(Arg.Any<DateOnly>(), Arg.Any<CancellationToken>()).Returns(new List<Appointment>());
+        _serviceRepo.GetAllActiveAsync(Arg.Any<CancellationToken>()).Returns(new List<SalonService>());
+        _staffRepo.GetAllActiveAsync(Arg.Any<CancellationToken>()).Returns(new List<StaffMember>());
+        _portfolioRepo.GetAllAsync(null, null, Arg.Any<CancellationToken>()).Returns(new List<PortfolioItem>());
+        _reviewRepo.GetAllAsync(null, null, null, Arg.Any<CancellationToken>()).Returns(new List<Review>());
+
+        return new(_salonRepo, _serviceRepo, _staffRepo, _portfolioRepo, _reviewRepo,
+            _salonHourRepo, _appointmentRepo, _clock, _salonCache);
+    }
 
     [Fact]
     public async Task GetSalonPageBySlugAsync_WhenActiveSalonWithScopedDataExists_ReturnsFullProfile()
@@ -87,11 +110,14 @@ public class SalonProfileServiceTests
         page.PhoneNumber.Should().Be("02188889999");
         page.Description.Should().Be("Premium hair & beauty studio");
         page.LogoUrl.Should().Be("https://cdn.example.com/logo.png");
-        page.CoverImageUrl.Should().Be("https://cdn.example.com/cover.jpg");
-        page.ImageUrls.Should().Equal("https://cdn.example.com/1.jpg");
+        page.CoverImage.Should().Be("https://cdn.example.com/cover.jpg");
+        page.GalleryImages.Should().Equal("https://cdn.example.com/1.jpg");
         page.Location.Address.Should().Be("Tehran, Jordan, St 12");
-        page.Location.Latitude.Should().Be(35.7575);
-        page.Location.Longitude.Should().Be(51.4100);
+        page.Location.Coordinates.Should().NotBeNull();
+        page.Location.Coordinates!.Lat.Should().Be(35.7575);
+        page.Location.Coordinates!.Lng.Should().Be(51.4100);
+        page.ResidentStaff.Should().ContainSingle(rs => rs.Id == myStaff.Id && rs.ExperienceYears == 8);
+        page.WeeklyHours.Should().NotBeNull();
 
         page.Services.Should().ContainSingle(s => s.Id == myService.Id);
         page.Services[0].MinPrice.Should().Be(200_000m);
@@ -151,9 +177,45 @@ public class SalonProfileServiceTests
         _salonRepo.GetAllAsync(false, Arg.Any<CancellationToken>()).Returns(new List<Salon> { s1, s2 });
 
         var sut = CreateService();
-        var filtered = await sut.GetActiveSalonsAsync("jordan");
+        var filtered = await sut.GetActiveSalonsAsync(search: "jordan");
 
-        filtered.Should().ContainSingle(x => x.Id == s1.Id);
+        filtered.Items.Should().ContainSingle(x => x.Id == s1.Id);
+        filtered.TotalCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GetActiveSalonsAsync_SupportsDistrictCityOpenNowAndPagination()
+    {
+        var s1 = Salon.Create("سالن زعفرانیه", "zaferanieh", "02122018890", "تهران، زعفرانیه", DateTime.UtcNow,
+            district: "zaferanieh", city: "تهران");
+        var s2 = Salon.Create("سالن نیاوران", "niavaran", "02122804412", "تهران، باهنر", DateTime.UtcNow,
+            district: "niavaran", city: "تهران");
+        var s3 = Salon.Create("سالن شهرک غرب", "shahrak", "02188376050", "تهران، دادمان", DateTime.UtcNow,
+            district: "shahrak", city: "تهران");
+
+        _salonRepo.GetAllAsync(false, Arg.Any<CancellationToken>()).Returns(new List<Salon> { s1, s2, s3 });
+
+        // Saturday 13:30 Asia/Tehran -> 10:00 UTC
+        var sut = CreateFullService(new DateTime(2026, 11, 14, 10, 0, 0, DateTimeKind.Utc));
+        _salonHourRepo.GetBySalonIdsAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<CancellationToken>())
+            .Returns(new List<SalonHour>
+            {
+                SalonHour.Create(s1.Id, DayOfWeek.Saturday, new TimeOnly(10, 0), new TimeOnly(22, 30), false),
+                SalonHour.Create(s2.Id, DayOfWeek.Saturday, null, null, true),
+                SalonHour.Create(s3.Id, DayOfWeek.Saturday, new TimeOnly(10, 0), new TimeOnly(22, 30), false)
+            });
+
+        var paged = await sut.GetActiveSalonsAsync(openNow: true, page: 2, pageSize: 1);
+        paged.TotalCount.Should().Be(2);
+        paged.TotalPages.Should().Be(2);
+        paged.Page.Should().Be(2);
+        paged.PageSize.Should().Be(1);
+        paged.Items.Should().ContainSingle(x => x.Id == s3.Id && x.IsOpen);
+
+        var byDistrict = await sut.GetActiveSalonsAsync(district: "niavaran", city: "تهران");
+        byDistrict.TotalCount.Should().Be(1);
+        byDistrict.Items[0].Slug.Should().Be("niavaran");
+        byDistrict.Items[0].IsOpen.Should().BeFalse();
     }
 
     [Fact]
@@ -183,10 +245,62 @@ public class SalonProfileServiceTests
 
         result.Name.Should().Be("Luminous Updated");
         result.LogoUrl.Should().Be("https://cdn.example.com/logo.png");
-        result.CoverImageUrl.Should().Be("https://cdn.example.com/cover.jpg");
-        result.ImageUrls.Should().Equal("https://cdn.example.com/img1.jpg");
-        result.Location.Latitude.Should().Be(35.75);
-        result.Location.Longitude.Should().Be(51.41);
+        result.CoverImage.Should().Be("https://cdn.example.com/cover.jpg");
+        result.GalleryImages.Should().Equal("https://cdn.example.com/img1.jpg");
+        result.Location.Coordinates!.Lat.Should().Be(35.75);
+        result.Location.Coordinates!.Lng.Should().Be(51.41);
         await _salonRepo.Received(1).UpdateAsync(salon, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task UpdateAdminSalonSettingsAsync_WithInvalidFields_ThrowsValidationExceptionWithAllErrors()
+    {
+        var salon = Salon.Create("سالن زعفرانیه", "zaferanieh", "02122018890", "آدرس معتبر بیش از ده کاراکتر", DateTime.UtcNow);
+        _salonRepo.GetBySlugAsync("zaferanieh", Arg.Any<CancellationToken>()).Returns(salon);
+
+        var sut = CreateFullService();
+        var invalidRequest = new UpdateAdminSalonSettingsRequest(
+            Name: "ab",
+            Subtitle: null,
+            LogoUrl: "invalid-url",
+            CoverImage: "",
+            Description: null,
+            Location: new UpdateAdminSalonLocationRequest("کوتاه", "", "not-a-map-url", null),
+            PhoneNumber: "123");
+
+        var act = () => sut.UpdateAdminSalonSettingsAsync("zaferanieh", invalidRequest);
+
+        var ex = (await act.Should().ThrowAsync<ValidationException>()).Which;
+        ex.Errors.Should().NotBeNull();
+        ex.Errors!.Count.Should().BeGreaterThanOrEqualTo(5);
+    }
+
+    [Fact]
+    public async Task UpdateAdminSalonSettingsAsync_WithValidPayload_PersistsAndInvalidatesCache()
+    {
+        var salon = Salon.Create("سالن زعفرانیه", "zaferanieh", "02122018890", "آدرس معتبر بیش از ده کاراکتر", DateTime.UtcNow);
+        _salonRepo.GetBySlugAsync("zaferanieh", Arg.Any<CancellationToken>()).Returns(salon);
+
+        var sut = CreateFullService();
+        var request = new UpdateAdminSalonSettingsRequest(
+            Name: "سالن رویال زعفرانیه",
+            Subtitle: "آتلیه پرچمدار سلطنتی",
+            LogoUrl: "https://storage.luminous.ir/salons/logos/zaferanieh-logo.png",
+            CoverImage: "https://storage.luminous.ir/salons/covers/zaferanieh-cover.jpg",
+            Description: "معرفی سالن زعفرانیه",
+            Location: new UpdateAdminSalonLocationRequest(
+                "خیابان زعفرانیه، روبروی مرکز تجاری پالادیوم، طبقه ۳",
+                "تهران",
+                "https://neshan.org/maps/@35.807,51.417,16z",
+                new SalonCoordinatesDto(35.807, 51.417)),
+            PhoneNumber: "۰۲۱-۲۲۰۱۸۸۹۰");
+
+        var result = await sut.UpdateAdminSalonSettingsAsync("zaferanieh", request);
+
+        result.Slug.Should().Be("zaferanieh");
+        salon.Name.Should().Be("سالن رویال زعفرانیه");
+        salon.MapUrl.Should().Be("https://neshan.org/maps/@35.807,51.417,16z");
+        await _salonRepo.Received(1).UpdateAsync(salon, Arg.Any<CancellationToken>());
+        _salonCache.Received(1).InvalidateAll();
     }
 }

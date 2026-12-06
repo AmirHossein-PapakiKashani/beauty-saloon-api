@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace BarberSalon.API.Controllers;
 
 /// <summary>
-/// Exposes public salon profile pages (location, logo, gallery, services, portfolio, staff)
+/// Exposes public salon discovery (with filtering and pagination), full salon detail pages,
 /// and administrative profile updates.
 /// </summary>
 [ApiController]
@@ -25,19 +25,47 @@ public sealed class SalonsController : ControllerBase
         _salonProfileService = salonProfileService;
     }
 
-    /// <summary>Lists all active salons with optional search filtering.</summary>
-    /// <param name="search">Optional search term matched against name, slug, address, or description.</param>
+    /// <summary>Lists active salons with optional search, district, city, openNow filters, and pagination.</summary>
+    /// <param name="search">Optional search term matched against name, subtitle, slug, address, city, district, or description.</param>
+    /// <param name="district">Optional district filter (or "all" to include all districts).</param>
+    /// <param name="city">Optional city filter (or "all" to include all cities).</param>
+    /// <param name="openNow">When true, returns only salons currently open in Asia/Tehran time.</param>
+    /// <param name="page">1-based page number (default 1).</param>
+    /// <param name="pageSize">Page size between 1 and 100 (default 10).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>List of active salon summaries.</returns>
+    /// <returns>Paginated list of active salon summaries.</returns>
     [HttpGet]
     [AllowAnonymous]
-    [ProducesResponseType(typeof(ApiResponse<List<SalonSummaryDto>>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<PagedSalonsResponseDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object?>), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> GetAll(
         [FromQuery] string? search = null,
+        [FromQuery] string? district = null,
+        [FromQuery] string? city = null,
+        [FromQuery] bool openNow = false,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10,
         CancellationToken cancellationToken = default)
     {
-        var salons = await _salonProfileService.GetActiveSalonsAsync(search, cancellationToken);
-        return Ok(ApiResponse<List<SalonSummaryDto>>.CreateSuccess(salons, "Active salons retrieved successfully."));
+        try
+        {
+            var salons = await _salonProfileService.GetActiveSalonsAsync(
+                search,
+                district,
+                city,
+                openNow,
+                page,
+                pageSize,
+                cancellationToken);
+
+            return Ok(ApiResponse<PagedSalonsResponseDto>.CreateSuccess(
+                salons,
+                "فهرست سالن‌های فعال لومینوس با موفقیت دریافت شد."));
+        }
+        catch (ValidationException ex)
+        {
+            return BadRequest(ApiResponse<object>.CreateFailure(ex.Message, ex.Errors ?? [ex.Message]));
+        }
     }
 
     /// <summary>Returns the full Google-Place-style profile page for an active salon by its URL slug.</summary>
@@ -55,11 +83,11 @@ public sealed class SalonsController : ControllerBase
         try
         {
             var page = await _salonProfileService.GetSalonPageBySlugAsync(slug, cancellationToken);
-            return Ok(ApiResponse<SalonPageDto>.CreateSuccess(page, "Salon profile retrieved successfully."));
+            return Ok(ApiResponse<SalonPageDto>.CreateSuccess(page, "اطلاعات سالن با موفقیت دریافت شد."));
         }
         catch (NotFoundException ex)
         {
-            return NotFound(new ApiResponse<object?>(null, false, ex.Message));
+            return NotFound(ApiResponse<object>.CreateFailure(ex.Message, [ex.Message]));
         }
     }
 
@@ -78,11 +106,11 @@ public sealed class SalonsController : ControllerBase
         try
         {
             var page = await _salonProfileService.GetSalonPageByIdAsync(id, cancellationToken);
-            return Ok(ApiResponse<SalonPageDto>.CreateSuccess(page, "Salon profile retrieved successfully."));
+            return Ok(ApiResponse<SalonPageDto>.CreateSuccess(page, "اطلاعات سالن با موفقیت دریافت شد."));
         }
         catch (NotFoundException ex)
         {
-            return NotFound(new ApiResponse<object?>(null, false, ex.Message));
+            return NotFound(ApiResponse<object>.CreateFailure(ex.Message, [ex.Message]));
         }
     }
 
@@ -106,19 +134,19 @@ public sealed class SalonsController : ControllerBase
         try
         {
             var updated = await _salonProfileService.UpdateSalonProfileAsync(id, request, cancellationToken);
-            return Ok(ApiResponse<SalonPageDto>.CreateSuccess(updated, "Salon profile updated successfully."));
+            return Ok(ApiResponse<SalonPageDto>.CreateSuccess(updated, "اطلاعات سالن با موفقیت به‌روزرسانی شد."));
         }
         catch (NotFoundException ex)
         {
-            return NotFound(new ApiResponse<object?>(null, false, ex.Message));
+            return NotFound(ApiResponse<object>.CreateFailure(ex.Message, [ex.Message]));
         }
         catch (ValidationException ex)
         {
-            return BadRequest(new ApiResponse<object?>(null, false, ex.Message));
+            return BadRequest(ApiResponse<object>.CreateFailure(ex.Message, ex.Errors ?? [ex.Message]));
         }
         catch (DomainException ex)
         {
-            return BadRequest(new ApiResponse<object?>(null, false, ex.Message));
+            return BadRequest(ApiResponse<object>.CreateFailure(ex.Message, [ex.Message]));
         }
     }
 }

@@ -8,6 +8,7 @@ using BarberSalon.Domain.Portfolio.Entities;
 using BarberSalon.Domain.Reminders.Entities;
 using BarberSalon.Domain.Reviews.Entities;
 using BarberSalon.Domain.SalonServices.Entities;
+using BarberSalon.Domain.Salons.Entities;
 using BarberSalon.Domain.Staff.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -113,6 +114,25 @@ public static class DbSeeder
         @"ALTER TABLE IF EXISTS ""Salons"" ADD COLUMN IF NOT EXISTS ""Latitude"" double precision;",
         @"ALTER TABLE IF EXISTS ""Salons"" ADD COLUMN IF NOT EXISTS ""Longitude"" double precision;",
         @"ALTER TABLE IF EXISTS ""Salons"" ALTER COLUMN ""Description"" TYPE character varying(2000);",
+        @"ALTER TABLE IF EXISTS ""Salons"" ADD COLUMN IF NOT EXISTS ""Subtitle"" character varying(80);",
+        @"ALTER TABLE IF EXISTS ""Salons"" ADD COLUMN IF NOT EXISTS ""District"" character varying(100);",
+        @"ALTER TABLE IF EXISTS ""Salons"" ADD COLUMN IF NOT EXISTS ""City"" character varying(100) NOT NULL DEFAULT 'تهران';",
+        @"ALTER TABLE IF EXISTS ""Salons"" ADD COLUMN IF NOT EXISTS ""MapUrl"" character varying(500);",
+        @"ALTER TABLE IF EXISTS ""Salons"" ADD COLUMN IF NOT EXISTS ""Badge"" character varying(100);",
+        @"ALTER TABLE IF EXISTS ""Salons"" ADD COLUMN IF NOT EXISTS ""Rating"" double precision NOT NULL DEFAULT 0;",
+        @"ALTER TABLE IF EXISTS ""Salons"" ADD COLUMN IF NOT EXISTS ""ReviewCount"" integer NOT NULL DEFAULT 0;",
+        @"CREATE TABLE IF NOT EXISTS ""SalonHours"" (
+                        ""Id"" uuid NOT NULL PRIMARY KEY,
+                        ""SalonId"" uuid NOT NULL,
+                        ""DayOfWeek"" character varying(20) NOT NULL,
+                        ""OpenTime"" time without time zone,
+                        ""CloseTime"" time without time zone,
+                        ""IsClosed"" boolean NOT NULL,
+                        ""Note"" character varying(200),
+                        ""CreatedAt"" timestamp with time zone NOT NULL,
+                        ""UpdatedAt"" timestamp with time zone NOT NULL
+                    );",
+        @"CREATE UNIQUE INDEX IF NOT EXISTS ""IX_SalonHours_SalonId_DayOfWeek"" ON ""SalonHours"" (""SalonId"", ""DayOfWeek"");",
         @"ALTER TABLE IF EXISTS ""SalonServices"" ADD COLUMN IF NOT EXISTS ""SalonId"" uuid;",
         @"CREATE INDEX IF NOT EXISTS ""IX_SalonServices_SalonId"" ON ""SalonServices"" (""SalonId"");",
         @"ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""SalonId"" uuid;",
@@ -392,6 +412,112 @@ public static class DbSeeder
                 loyalty1 = LoyaltyAccount.Create(customer2.Id, "SARA100");
                 loyalty1.AddPoints(450);
                 context.LoyaltyAccounts.Add(loyalty1);
+            }
+
+            await context.SaveChangesAsync();
+        }
+
+        if (!await context.Salons.AnyAsync())
+        {
+            var demoSalons = new[]
+            {
+                Salon.Create(
+                    "سالن زعفرانیه",
+                    "zaferanieh",
+                    "۰۲۱-۲۲۰۱۸۸۹۰",
+                    "خیابان زعفرانیه، روبروی مرکز تجاری پالادیوم، عمارت لومینوس، طبقه ۳",
+                    now,
+                    description: "سالن زعفرانیه به عنوان پرچمدار کلوب لومینوس، تلفیقی استثنایی از هنر پیرایش کلاسیک اروپایی و مهمان‌نوازی اشرافی شرقی است.",
+                    logoUrl: "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=200&q=80",
+                    coverImageUrl: "https://images.unsplash.com/photo-1503951914875-452162b0f3f1?auto=format&fit=crop&w=1200&q=80",
+                    imageUrls: new List<string>
+                    {
+                        "https://images.unsplash.com/photo-1503951914875-452162b0f3f1?auto=format&fit=crop&w=1200&q=80",
+                        "https://images.unsplash.com/photo-1585747860715-2ba37e788b70?auto=format&fit=crop&w=800&q=80"
+                    },
+                    latitude: 35.807,
+                    longitude: 51.417,
+                    subtitle: "آتلیه سلطنتی",
+                    district: "zaferanieh",
+                    city: "تهران",
+                    mapUrl: "https://maps.google.com/?q=35.807,51.417",
+                    badge: "آتلیه پرچمدار (Flagship)",
+                    rating: 4.9,
+                    reviewCount: 184),
+                Salon.Create(
+                    "سالن نیاوران",
+                    "niavaran",
+                    "۰۲۱-۲۲۸۰۴۴۱۲",
+                    "خیابان باهنر، نرسیده به چهارراه مژده، پلاک ۷۲",
+                    now,
+                    description: "سالن نیاوران با طراحی مینیمال و معاصر، ویژه آقایانی است که به دنبال استایل‌های مدرن و محیطی آرام هستند.",
+                    logoUrl: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=200&q=80",
+                    coverImageUrl: "https://images.unsplash.com/photo-1585747860715-2ba37e788b70?auto=format&fit=crop&w=1200&q=80",
+                    latitude: 35.812,
+                    longitude: 51.455,
+                    subtitle: "استودیو بلک لاین",
+                    district: "niavaran",
+                    city: "تهران",
+                    mapUrl: "https://maps.google.com/?q=35.812,51.455",
+                    rating: 4.8,
+                    reviewCount: 142),
+                Salon.Create(
+                    "سالن شهرک غرب",
+                    "shahrak",
+                    "۰۲۱-۸۸۳۷۶۰۵۰",
+                    "بلوار دادمان، روبروی مجتمع رویال، پلاک ۱۱۴",
+                    now,
+                    description: "سالن شهرک غرب با تأکید بر سلامت پوست، اسپا و مراقبت‌های دوره‌ای مو و ریش طراحی شده است.",
+                    logoUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80",
+                    coverImageUrl: "https://images.unsplash.com/photo-1599351431202-1e0f0137899a?auto=format&fit=crop&w=1200&q=80",
+                    latitude: 35.772,
+                    longitude: 51.354,
+                    subtitle: "لانژ اختصاصی",
+                    district: "shahrak",
+                    city: "تهران",
+                    mapUrl: "https://maps.google.com/?q=35.772,51.354",
+                    rating: 4.9,
+                    reviewCount: 210),
+                Salon.Create(
+                    "سالن فرشته",
+                    "fereshteh",
+                    "۰۲۱-۲۶۲۰۳۳۸۸",
+                    "خیابان فرشته (شهید فیاضی)، بن‌بست پایتخت",
+                    now,
+                    description: "سالن فرشته محیطی کاملاً منحصر به اعضا با ورودی مجزا و محرمانه است.",
+                    logoUrl: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=200&q=80",
+                    coverImageUrl: "https://images.unsplash.com/photo-1622286342621-4bd786c2447c?auto=format&fit=crop&w=1200&q=80",
+                    latitude: 35.795,
+                    longitude: 51.423,
+                    subtitle: "کلوب پرایوت",
+                    district: "fereshteh",
+                    city: "تهران",
+                    mapUrl: "https://maps.google.com/?q=35.795,51.423",
+                    badge: "کلوب اختصاصی اعضا",
+                    rating: 5.0,
+                    reviewCount: 96)
+            };
+
+            context.Salons.AddRange(demoSalons);
+
+            var weekdayDays = new[]
+            {
+                DayOfWeek.Saturday,
+                DayOfWeek.Sunday,
+                DayOfWeek.Monday,
+                DayOfWeek.Tuesday,
+                DayOfWeek.Wednesday
+            };
+
+            foreach (var salon in demoSalons)
+            {
+                foreach (var day in weekdayDays)
+                {
+                    context.SalonHours.Add(SalonHour.Create(salon.Id, day, new TimeOnly(10, 0), new TimeOnly(22, 30), false));
+                }
+
+                context.SalonHours.Add(SalonHour.Create(salon.Id, DayOfWeek.Thursday, new TimeOnly(9, 0), new TimeOnly(23, 0), false));
+                context.SalonHours.Add(SalonHour.Create(salon.Id, DayOfWeek.Friday, null, null, true, "صرفاً نوبت‌های ویژه داماد و VIP"));
             }
 
             await context.SaveChangesAsync();

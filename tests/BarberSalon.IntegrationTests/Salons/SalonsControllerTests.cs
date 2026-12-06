@@ -61,14 +61,49 @@ public class SalonsControllerTests : IClassFixture<BarberSalonWebFactory>
             await db.SaveChangesAsync();
         }
 
-        var response = await _client.GetAsync($"/api/v1/salons?search={activeSlug}");
+        var response = await _client.GetAsync($"/api/v1/salons?search={activeSlug}&page=1&pageSize=10");
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var envelope = await response.Content.ReadFromJsonAsync<ApiResponseEnvelope<List<SalonSummaryDto>>>(JsonOptions);
+        var envelope = await response.Content.ReadFromJsonAsync<ApiResponseEnvelope<PagedSalonsResponseDto>>(JsonOptions);
         envelope.Should().NotBeNull();
         envelope!.Success.Should().BeTrue();
-        envelope.Data.Should().ContainSingle(s => s.Slug == activeSlug);
-        envelope.Data.Should().NotContain(s => s.Slug == archivedSlug);
+        envelope.Data.TotalCount.Should().Be(1);
+        envelope.Data.Page.Should().Be(1);
+        envelope.Data.PageSize.Should().Be(10);
+        envelope.Data.Items.Should().ContainSingle(s => s.Slug == activeSlug);
+        envelope.Data.Items.Should().NotContain(s => s.Slug == archivedSlug);
+    }
+
+    [Fact]
+    public async Task GetAll_SupportsDistrictCityAndPagination()
+    {
+        var token = Guid.NewGuid().ToString("N")[..8];
+        var s1Slug = $"zaf-{token}";
+        var s2Slug = $"nia-{token}";
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.Salons.AddRange(
+                Salon.Create("سالن زعفرانیه تست", s1Slug, "02122018890", "تهران، زعفرانیه، پالادیوم", DateTime.UtcNow,
+                    district: $"zaf-{token}", city: "تهران"),
+                Salon.Create("سالن نیاوران تست", s2Slug, "02122804412", "تهران، باهنر، پلاک ۷۲", DateTime.UtcNow,
+                    district: $"nia-{token}", city: "تهران"));
+            await db.SaveChangesAsync();
+        }
+
+        var filteredResp = await _client.GetAsync($"/api/v1/salons?district=zaf-{token}&city=تهران&page=1&pageSize=5");
+        filteredResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var filtered = await filteredResp.Content.ReadFromJsonAsync<ApiResponseEnvelope<PagedSalonsResponseDto>>(JsonOptions);
+        filtered!.Data.TotalCount.Should().Be(1);
+        filtered.Data.Items.Should().ContainSingle(s => s.Slug == s1Slug);
+
+        var pagedResp = await _client.GetAsync($"/api/v1/salons?search={token}&page=2&pageSize=1");
+        pagedResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var paged = await pagedResp.Content.ReadFromJsonAsync<ApiResponseEnvelope<PagedSalonsResponseDto>>(JsonOptions);
+        paged!.Data.TotalCount.Should().Be(2);
+        paged.Data.TotalPages.Should().Be(2);
+        paged.Data.Items.Should().HaveCount(1);
     }
 
     [Fact]
@@ -153,11 +188,14 @@ public class SalonsControllerTests : IClassFixture<BarberSalonWebFactory>
         page.Slug.Should().Be(slug);
         page.Name.Should().Be("Studio Royal");
         page.LogoUrl.Should().Be("https://cdn.example.com/royal-logo.png");
-        page.CoverImageUrl.Should().Be("https://cdn.example.com/royal-cover.jpg");
-        page.ImageUrls.Should().Equal("https://cdn.example.com/r1.jpg", "https://cdn.example.com/r2.jpg");
+        page.CoverImage.Should().Be("https://cdn.example.com/royal-cover.jpg");
+        page.GalleryImages.Should().Equal("https://cdn.example.com/r1.jpg", "https://cdn.example.com/r2.jpg");
         page.Location.Address.Should().Be("Tehran, Elahieh, St 5");
-        page.Location.Latitude.Should().Be(35.7921);
-        page.Location.Longitude.Should().Be(51.4285);
+        page.Location.Coordinates.Should().NotBeNull();
+        page.Location.Coordinates!.Lat.Should().Be(35.7921);
+        page.Location.Coordinates!.Lng.Should().Be(51.4285);
+        page.ResidentStaff.Should().ContainSingle(st => st.Id == staffId);
+        page.WeeklyHours.Should().NotBeNull();
         page.Services.Should().ContainSingle(s => s.Id == serviceId && s.MinPrice == 300_000m);
         page.Staff.Should().ContainSingle(st => st.Id == staffId);
         page.Portfolio.Should().ContainSingle(p => p.Id == portfolioId);
@@ -235,7 +273,7 @@ public class SalonsControllerTests : IClassFixture<BarberSalonWebFactory>
         updated.Should().NotBeNull();
         updated!.Data.Name.Should().Be("Editable Salon V2");
         updated.Data.LogoUrl.Should().Be("https://cdn.example.com/v2-logo.png");
-        updated.Data.Location.Latitude.Should().Be(35.7810);
+        updated.Data.Location.Coordinates!.Lat.Should().Be(35.7810);
 
         // Invalid coordinates -> 400
         var invalidPayload = updatePayload with { Latitude = 120.0, Longitude = 51.0 };

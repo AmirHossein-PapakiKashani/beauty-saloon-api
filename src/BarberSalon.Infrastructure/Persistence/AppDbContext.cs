@@ -1,5 +1,6 @@
 using BarberSalon.Application.Common.Interfaces;
 using BarberSalon.Application.Common.Exceptions;
+using BarberSalon.Application.Salons.Interfaces;
 using Npgsql;
 using BarberSalon.Domain.Auth.Entities;
 using BarberSalon.Domain.BeautyProfile.Entities;
@@ -22,7 +23,12 @@ namespace BarberSalon.Infrastructure.Persistence;
 /// </summary>
 public class AppDbContext : DbContext, IUnitOfWork
 {
-    public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
+    private readonly ISalonCache? _salonCache;
+
+    public AppDbContext(DbContextOptions<AppDbContext> options, ISalonCache? salonCache = null) : base(options)
+    {
+        _salonCache = salonCache;
+    }
 
     /// <summary>Appointments table.</summary>
     public DbSet<Appointment> Appointments => Set<Appointment>();
@@ -41,6 +47,9 @@ public class AppDbContext : DbContext, IUnitOfWork
 
     /// <summary>Salons table.</summary>
     public DbSet<Salon> Salons => Set<Salon>();
+
+    /// <summary>Salon operating hours table.</summary>
+    public DbSet<SalonHour> SalonHours => Set<SalonHour>();
 
     /// <summary>Staff members table.</summary>
     public DbSet<StaffMember> StaffMembers => Set<StaffMember>();
@@ -82,9 +91,18 @@ public class AppDbContext : DbContext, IUnitOfWork
     /// <inheritdoc/>
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
+        var hasSalonChanges = _salonCache != null && ChangeTracker.Entries()
+            .Any(e => (e.Entity is Salon || e.Entity is SalonHour)
+                && e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted);
+
         try
         {
-            return await base.SaveChangesAsync(cancellationToken);
+            var result = await base.SaveChangesAsync(cancellationToken);
+            if (hasSalonChanges)
+            {
+                _salonCache!.InvalidateAll();
+            }
+            return result;
         }
         catch (DbUpdateConcurrencyException)
         {

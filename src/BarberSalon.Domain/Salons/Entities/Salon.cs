@@ -10,12 +10,24 @@ public sealed class Salon : BaseEntity
     private const int MaxGalleryImages = 20;
     private const int MaxUrlLength = 500;
     private const int MaxDescriptionLength = 2000;
+    private const int MaxSubtitleLength = 80;
+    private const int MaxShortLabelLength = 100;
+    private const string DefaultCity = "تهران";
 
     /// <summary>Display name of the salon.</summary>
     public string Name { get; private set; } = default!;
 
+    /// <summary>Optional ceremonial subtitle or tagline (e.g. "آتلیه سلطنتی").</summary>
+    public string? Subtitle { get; private set; }
+
     /// <summary>Unique URL-friendly slug identifier for the salon.</summary>
     public string Slug { get; private set; } = default!;
+
+    /// <summary>Optional district code (e.g. "zaferanieh", "niavaran").</summary>
+    public string? District { get; private set; }
+
+    /// <summary>City where the salon is located.</summary>
+    public string City { get; private set; } = DefaultCity;
 
     /// <summary>Primary contact phone number.</summary>
     public string PhoneNumber { get; private set; } = default!;
@@ -37,6 +49,18 @@ public sealed class Salon : BaseEntity
 
     /// <summary>Optional main cover image URL for the salon.</summary>
     public string? CoverImageUrl { get; private set; }
+
+    /// <summary>Optional map navigation URL (Google Maps, Neshan, Balad).</summary>
+    public string? MapUrl { get; private set; }
+
+    /// <summary>Optional highlight badge (e.g. "آتلیه پرچمدار (Flagship)").</summary>
+    public string? Badge { get; private set; }
+
+    /// <summary>Cached or baseline rating (0 to 5).</summary>
+    public double Rating { get; private set; }
+
+    /// <summary>Cached or baseline review count.</summary>
+    public int ReviewCount { get; private set; }
 
     private List<string>? _imageUrls;
     /// <summary>Gallery image URLs showcasing the salon.</summary>
@@ -66,7 +90,14 @@ public sealed class Salon : BaseEntity
         string? coverImageUrl,
         List<string> imageUrls,
         double? latitude,
-        double? longitude)
+        double? longitude,
+        string? subtitle,
+        string? district,
+        string city,
+        string? mapUrl,
+        string? badge,
+        double rating,
+        int reviewCount)
         : base(createdAt)
     {
         Name = name.Trim();
@@ -80,6 +111,13 @@ public sealed class Salon : BaseEntity
         ImageUrls = imageUrls;
         Latitude = latitude;
         Longitude = longitude;
+        Subtitle = NormalizeOptionalText(subtitle);
+        District = NormalizeDistrict(district);
+        City = string.IsNullOrWhiteSpace(city) ? DefaultCity : city.Trim();
+        MapUrl = NormalizeOptionalText(mapUrl);
+        Badge = NormalizeOptionalText(badge);
+        Rating = rating;
+        ReviewCount = reviewCount;
         IsActive = true;
     }
 
@@ -96,10 +134,19 @@ public sealed class Salon : BaseEntity
         string? coverImageUrl = null,
         List<string>? imageUrls = null,
         double? latitude = null,
-        double? longitude = null)
+        double? longitude = null,
+        string? subtitle = null,
+        string? district = null,
+        string? city = null,
+        string? mapUrl = null,
+        string? badge = null,
+        double rating = 0,
+        int reviewCount = 0)
     {
+        var effectiveCity = string.IsNullOrWhiteSpace(city) ? DefaultCity : city.Trim();
         ValidateCore(name, slug, phoneNumber, address, description);
-        ValidateMediaAndLocation(logoUrl, coverImageUrl, imageUrls, latitude, longitude, out var normalizedImages);
+        ValidateMediaAndLocation(logoUrl, coverImageUrl, imageUrls, latitude, longitude, mapUrl, out var normalizedImages);
+        ValidateMetadata(subtitle, district, effectiveCity, badge, rating, reviewCount);
 
         return new Salon(
             name,
@@ -113,7 +160,14 @@ public sealed class Salon : BaseEntity
             coverImageUrl,
             normalizedImages,
             latitude,
-            longitude);
+            longitude,
+            subtitle,
+            district,
+            effectiveCity,
+            mapUrl,
+            badge,
+            rating,
+            reviewCount);
     }
 
     /// <summary>Updates basic contact details while preserving media and location fields.</summary>
@@ -137,10 +191,17 @@ public sealed class Salon : BaseEntity
         string? coverImageUrl,
         List<string>? imageUrls,
         double? latitude,
-        double? longitude)
+        double? longitude,
+        string? subtitle = null,
+        string? district = null,
+        string? city = null,
+        string? mapUrl = null,
+        string? badge = null)
     {
+        var effectiveCity = string.IsNullOrWhiteSpace(city) ? City : city.Trim();
         ValidateCore(name, Slug, phoneNumber, address, description);
-        ValidateMediaAndLocation(logoUrl, coverImageUrl, imageUrls, latitude, longitude, out var normalizedImages);
+        ValidateMediaAndLocation(logoUrl, coverImageUrl, imageUrls, latitude, longitude, mapUrl, out var normalizedImages);
+        ValidateMetadata(subtitle ?? Subtitle, district ?? District, effectiveCity, badge ?? Badge, Rating, ReviewCount);
 
         Name = name.Trim();
         PhoneNumber = phoneNumber.Trim();
@@ -151,6 +212,49 @@ public sealed class Salon : BaseEntity
         ImageUrls = normalizedImages;
         Latitude = latitude;
         Longitude = longitude;
+        if (subtitle is not null) Subtitle = NormalizeOptionalText(subtitle);
+        if (district is not null) District = NormalizeDistrict(district);
+        City = effectiveCity;
+        if (mapUrl is not null) MapUrl = NormalizeOptionalText(mapUrl);
+        if (badge is not null) Badge = NormalizeOptionalText(badge);
+        Touch();
+    }
+
+    /// <summary>Updates salon identity, media, and location from the admin salon settings endpoint.</summary>
+    public void UpdateAdminSettings(
+        string name,
+        string? subtitle,
+        string logoUrl,
+        string coverImageUrl,
+        string? description,
+        string address,
+        string city,
+        string? mapUrl,
+        double? latitude,
+        double? longitude,
+        string? phoneNumber,
+        string? district = null,
+        string? badge = null)
+    {
+        var effectivePhone = string.IsNullOrWhiteSpace(phoneNumber) ? PhoneNumber : phoneNumber.Trim();
+        var effectiveCity = string.IsNullOrWhiteSpace(city) ? DefaultCity : city.Trim();
+        ValidateCore(name, Slug, effectivePhone, address, description);
+        ValidateMediaAndLocation(logoUrl, coverImageUrl, ImageUrls, latitude, longitude, mapUrl, out _);
+        ValidateMetadata(subtitle, district ?? District, effectiveCity, badge ?? Badge, Rating, ReviewCount);
+
+        Name = name.Trim();
+        Subtitle = NormalizeOptionalText(subtitle);
+        LogoUrl = logoUrl.Trim();
+        CoverImageUrl = coverImageUrl.Trim();
+        Description = NormalizeOptionalText(description);
+        Address = address.Trim();
+        City = effectiveCity;
+        MapUrl = NormalizeOptionalText(mapUrl);
+        Latitude = latitude;
+        Longitude = longitude;
+        PhoneNumber = effectivePhone;
+        if (district is not null) District = NormalizeDistrict(district);
+        if (badge is not null) Badge = NormalizeOptionalText(badge);
         Touch();
     }
 
@@ -182,6 +286,9 @@ public sealed class Salon : BaseEntity
 
     private static string? NormalizeOptionalText(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string? NormalizeDistrict(string? district)
+        => string.IsNullOrWhiteSpace(district) ? null : district.Trim().ToLowerInvariant();
 
     private static void ValidateCore(
         string name,
@@ -216,6 +323,7 @@ public sealed class Salon : BaseEntity
         List<string>? imageUrls,
         double? latitude,
         double? longitude,
+        string? mapUrl,
         out List<string> normalizedImages)
     {
         if (!string.IsNullOrWhiteSpace(logoUrl) && logoUrl.Trim().Length > MaxUrlLength)
@@ -223,6 +331,16 @@ public sealed class Salon : BaseEntity
 
         if (!string.IsNullOrWhiteSpace(coverImageUrl) && coverImageUrl.Trim().Length > MaxUrlLength)
             throw new DomainException($"Cover image URL cannot exceed {MaxUrlLength} characters.");
+
+        if (!string.IsNullOrWhiteSpace(mapUrl))
+        {
+            var trimmedMap = mapUrl.Trim();
+            if (trimmedMap.Length > MaxUrlLength)
+                throw new DomainException($"Map URL cannot exceed {MaxUrlLength} characters.");
+            if (!Uri.TryCreate(trimmedMap, UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                throw new DomainException("Map URL must be a valid HTTP or HTTPS URL.");
+        }
 
         normalizedImages = (imageUrls ?? new List<string>())
             .Where(u => !string.IsNullOrWhiteSpace(u))
@@ -243,5 +361,32 @@ public sealed class Salon : BaseEntity
 
         if (longitude.HasValue && (double.IsNaN(longitude.Value) || double.IsInfinity(longitude.Value) || longitude.Value < -180 || longitude.Value > 180))
             throw new DomainException("Longitude must be between -180 and 180.");
+    }
+
+    private static void ValidateMetadata(
+        string? subtitle,
+        string? district,
+        string city,
+        string? badge,
+        double rating,
+        int reviewCount)
+    {
+        if (!string.IsNullOrWhiteSpace(subtitle) && subtitle.Trim().Length > MaxSubtitleLength)
+            throw new DomainException($"Salon subtitle cannot exceed {MaxSubtitleLength} characters.");
+
+        if (!string.IsNullOrWhiteSpace(district) && district.Trim().Length > MaxShortLabelLength)
+            throw new DomainException($"Salon district cannot exceed {MaxShortLabelLength} characters.");
+
+        if (city.Length > MaxShortLabelLength)
+            throw new DomainException($"Salon city cannot exceed {MaxShortLabelLength} characters.");
+
+        if (!string.IsNullOrWhiteSpace(badge) && badge.Trim().Length > MaxShortLabelLength)
+            throw new DomainException($"Salon badge cannot exceed {MaxShortLabelLength} characters.");
+
+        if (double.IsNaN(rating) || double.IsInfinity(rating) || rating < 0 || rating > 5)
+            throw new DomainException("Salon rating must be between 0 and 5.");
+
+        if (reviewCount < 0)
+            throw new DomainException("Salon review count cannot be negative.");
     }
 }

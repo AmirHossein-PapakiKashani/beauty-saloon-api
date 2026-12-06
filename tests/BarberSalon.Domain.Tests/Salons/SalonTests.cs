@@ -236,4 +236,83 @@ public class SalonTests
         actStaff.Should().Throw<DomainException>();
         actPortfolio.Should().Throw<DomainException>();
     }
+
+    [Fact]
+    public void Create_WithSpecIdentityAndLocationFields_ShouldInitializeCorrectly()
+    {
+        var salon = Salon.Create(
+            "سالن زعفرانیه",
+            "zaferanieh",
+            "02122018890",
+            "خیابان زعفرانیه، روبروی مرکز تجاری پالادیوم، عمارت لومینوس، طبقه ۳",
+            DateTime.UtcNow,
+            description: "سالن زعفرانیه پرچمدار کلوب لومینوس",
+            logoUrl: "https://storage.luminous.ir/salons/logos/zaferanieh.png",
+            coverImageUrl: "https://storage.luminous.ir/salons/covers/zaferanieh.jpg",
+            latitude: 35.807,
+            longitude: 51.417,
+            subtitle: "آتلیه سلطنتی",
+            district: "Zaferanieh",
+            city: "تهران",
+            mapUrl: "https://maps.google.com/?q=35.807,51.417",
+            badge: "آتلیه پرچمدار (Flagship)",
+            rating: 4.9,
+            reviewCount: 184);
+
+        salon.Subtitle.Should().Be("آتلیه سلطنتی");
+        salon.District.Should().Be("zaferanieh");
+        salon.City.Should().Be("تهران");
+        salon.MapUrl.Should().Be("https://maps.google.com/?q=35.807,51.417");
+        salon.Badge.Should().Be("آتلیه پرچمدار (Flagship)");
+        salon.Rating.Should().Be(4.9);
+        salon.ReviewCount.Should().Be(184);
+    }
+
+    [Theory]
+    [InlineData("not-a-url")]
+    [InlineData("ftp://maps.google.com/test")]
+    public void Create_WithInvalidMapUrl_ShouldThrowDomainException(string invalidMapUrl)
+    {
+        var act = () => Salon.Create(
+            "Luminous",
+            "luminous",
+            "02122018890",
+            "Tehran, Zaferanieh",
+            DateTime.UtcNow,
+            mapUrl: invalidMapUrl);
+
+        act.Should().Throw<DomainException>();
+    }
+
+    [Fact]
+    public void UpdateAdminSettings_WithValidPayload_ShouldUpdateIdentityLocationAndMedia()
+    {
+        var salon = Salon.Create("سالن زعفرانیه", "zaferanieh", "02122018890", "آدرس قبلی با طول کافی", DateTime.UtcNow);
+
+        salon.UpdateAdminSettings(
+            name: "سالن رویال زعفرانیه",
+            subtitle: "آتلیه پرچمدار سلطنتی",
+            logoUrl: "https://storage.luminous.ir/salons/logos/zaferanieh-logo.png",
+            coverImageUrl: "https://storage.luminous.ir/salons/covers/zaferanieh-cover.jpg",
+            description: "معرفی کامل سالن",
+            address: "خیابان زعفرانیه، روبروی مرکز تجاری پالادیوم، طبقه ۳",
+            city: "تهران",
+            mapUrl: "https://neshan.org/maps/@35.807,51.417,16z",
+            latitude: 35.807,
+            longitude: 51.417,
+            phoneNumber: "۰۲۱-۲۲۰۱۸۸۹۰",
+            district: "zaferanieh",
+            badge: "آتلیه پرچمدار");
+
+        salon.Name.Should().Be("سالن رویال زعفرانیه");
+        salon.Subtitle.Should().Be("آتلیه پرچمدار سلطنتی");
+        salon.LogoUrl.Should().Be("https://storage.luminous.ir/salons/logos/zaferanieh-logo.png");
+        salon.CoverImageUrl.Should().Be("https://storage.luminous.ir/salons/covers/zaferanieh-cover.jpg");
+        salon.Address.Should().Be("خیابان زعفرانیه، روبروی مرکز تجاری پالادیوم، طبقه ۳");
+        salon.City.Should().Be("تهران");
+        salon.MapUrl.Should().Be("https://neshan.org/maps/@35.807,51.417,16z");
+        salon.District.Should().Be("zaferanieh");
+        salon.Badge.Should().Be("آتلیه پرچمدار");
+        salon.PhoneNumber.Should().Be("۰۲۱-۲۲۰۱۸۸۹۰");
+    }
 }

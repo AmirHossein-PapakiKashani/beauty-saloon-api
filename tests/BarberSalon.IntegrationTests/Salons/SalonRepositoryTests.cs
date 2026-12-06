@@ -76,4 +76,62 @@ public class SalonRepositoryTests
         fetched.Latitude.Should().Be(35.7575);
         fetched.Longitude.Should().Be(51.4100);
     }
+
+    [Fact]
+    public async Task AddAndGetBySlugAsync_ShouldPersistSpecMetadataFields()
+    {
+        var context = CreateContext();
+        var repo = new SalonRepository(context);
+        var salon = Salon.Create(
+            "سالن زعفرانیه",
+            "zaferanieh",
+            "02122018890",
+            "خیابان زعفرانیه، پالادیوم",
+            DateTime.UtcNow,
+            subtitle: "آتلیه سلطنتی",
+            district: "zaferanieh",
+            city: "تهران",
+            mapUrl: "https://maps.google.com/?q=35.807,51.417",
+            badge: "آتلیه پرچمدار",
+            rating: 4.9,
+            reviewCount: 184);
+
+        await repo.AddAsync(salon);
+        var fetched = await repo.GetBySlugAsync("zaferanieh");
+
+        fetched.Should().NotBeNull();
+        fetched!.Subtitle.Should().Be("آتلیه سلطنتی");
+        fetched.District.Should().Be("zaferanieh");
+        fetched.City.Should().Be("تهران");
+        fetched.MapUrl.Should().Be("https://maps.google.com/?q=35.807,51.417");
+        fetched.Badge.Should().Be("آتلیه پرچمدار");
+        fetched.Rating.Should().Be(4.9);
+        fetched.ReviewCount.Should().Be(184);
+    }
+
+    [Fact]
+    public async Task SalonHourRepository_ShouldPersistAndReplaceWeeklyHours()
+    {
+        var context = CreateContext();
+        var hourRepo = new SalonHourRepository(context);
+        var salonId = Guid.NewGuid();
+
+        var initial = new List<SalonHour>
+        {
+            SalonHour.Create(salonId, DayOfWeek.Saturday, new TimeOnly(10, 0), new TimeOnly(22, 30), false),
+            SalonHour.Create(salonId, DayOfWeek.Friday, null, null, true, "صرفاً نوبت‌های VIP")
+        };
+
+        await hourRepo.ReplaceForSalonAsync(salonId, initial);
+        var fetched = await hourRepo.GetBySalonIdAsync(salonId);
+        fetched.Should().HaveCount(2);
+
+        var updated = new List<SalonHour>
+        {
+            SalonHour.Create(salonId, DayOfWeek.Thursday, new TimeOnly(9, 0), new TimeOnly(23, 0), false)
+        };
+        await hourRepo.ReplaceForSalonAsync(salonId, updated);
+        var fetchedAfter = await hourRepo.GetBySalonIdAsync(salonId);
+        fetchedAfter.Should().ContainSingle(h => h.DayOfWeek == DayOfWeek.Thursday);
+    }
 }

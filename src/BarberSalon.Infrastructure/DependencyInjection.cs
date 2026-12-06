@@ -8,10 +8,12 @@ using BarberSalon.Application.Portfolio.Interfaces;
 using BarberSalon.Application.Reminders.Interfaces;
 using BarberSalon.Application.Reviews.Interfaces;
 using BarberSalon.Application.SalonServices.Interfaces;
+using BarberSalon.Application.Salons.Interfaces;
 using BarberSalon.Application.Staff.Interfaces;
 using BarberSalon.Application.Waitlist.Interfaces;
 using BarberSalon.Domain.Salons.Repositories;
 using BarberSalon.Infrastructure.Auth;
+using BarberSalon.Infrastructure.Caching;
 using BarberSalon.Infrastructure.ExternalServices;
 using BarberSalon.Infrastructure.Persistence;
 using BarberSalon.Infrastructure.Persistence.Repositories;
@@ -29,6 +31,8 @@ public static class DependencyInjection
     /// <summary>Adds infrastructure-layer implementations to the service collection.</summary>
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration? configuration = null)
     {
+        services.AddMemoryCache();
+        services.AddSingleton<ISalonCache, MemorySalonCache>();
         services.AddSingleton<IClock, SystemClock>();
         services.AddSingleton<IOtpGenerator, RandomOtpGenerator>();
         services.AddScoped<ISmsService, SmsService>();
@@ -58,6 +62,7 @@ public static class DependencyInjection
 
         services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<ISalonRepository, SalonRepository>();
+        services.AddScoped<ISalonHourRepository, SalonHourRepository>();
         services.AddScoped<ISalonServiceRepository, SalonServiceRepository>();
         services.AddScoped<IStaffRepository, StaffRepository>();
         services.AddScoped<IStaffLeaveRequestRepository, StaffLeaveRequestRepository>();
