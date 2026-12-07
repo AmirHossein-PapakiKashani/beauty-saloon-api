@@ -84,14 +84,18 @@ jobs:
           $appPoolName = "luminous"
           $deployPath  = "C:\inetpub\wwwroot\luminous"
 
-          # 1. Ensure logs directory exists for stdout
+          # 1. Ensure logs and wwwroot/uploads directories exist
           if (-not (Test-Path "$deployPath\logs")) {
               New-Item -ItemType Directory -Path "$deployPath\logs" -Force | Out-Null
+          }
+          if (-not (Test-Path "$deployPath\wwwroot\uploads")) {
+              New-Item -ItemType Directory -Path "$deployPath\wwwroot\uploads" -Force | Out-Null
           }
 
           # 2. Grant permissions to IIS users
           icacls "$deployPath" /grant "IIS_IUSRS:(OI)(CI)RX" /t | Out-Null
           icacls "$deployPath\logs" /grant "IIS_IUSRS:(OI)(CI)M" /t | Out-Null
+          icacls "$deployPath\wwwroot" /grant "IIS_IUSRS:(OI)(CI)M" /t | Out-Null
 
           # 3. Remove app_offline
           if (Test-Path "$deployPath\app_offline.htm") {

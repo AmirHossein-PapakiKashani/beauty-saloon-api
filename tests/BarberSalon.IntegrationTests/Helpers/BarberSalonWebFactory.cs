@@ -34,6 +34,7 @@ public class BarberSalonWebFactory : WebApplicationFactory<Program>
                        .UseInternalServiceProvider(internalServiceProvider);
             });
         });
+        builder.UseSetting("Otp:FixedTestCode", "");
         builder.UseEnvironment("Testing");
     }
 

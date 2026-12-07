@@ -6,6 +6,7 @@ using BarberSalon.Domain.Auth.Entities;
 using BarberSalon.Infrastructure.Persistence;
 using BarberSalon.IntegrationTests.Helpers;
 using FluentAssertions;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -169,6 +170,24 @@ public class SendOtpIntegrationTests : IClassFixture<BarberSalonWebFactory>
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var activeOtps = await db.OtpCodes.Where(o => o.PhoneNumber == phone && !o.IsUsed).ToListAsync();
         activeOtps.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task SendOtp_WhenFixedTestCodeConfigured_IssuesConfiguredCodeAndAllowsVerify()
+    {
+        using var customFactory = _factory.WithWebHostBuilder(builder =>
+            builder.UseSetting("Otp:FixedTestCode", "11111"));
+        var client = customFactory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+        const string phone = "09127778899";
+
+        var sendRes = await client.PostAsJsonAsync(Endpoint, new SendOtpRequest(phone));
+        sendRes.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var verifyRes = await client.PostAsJsonAsync("/api/v1/auth/verify-otp", new VerifyOtpRequest(phone, "11111"));
+        verifyRes.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     private sealed record ApiResponseEnvelope<T>(T? Data, bool Success, string Message);

@@ -31,14 +31,20 @@ app.UseForwardedHeaders(new ForwardedHeadersOptions
 });
 
 var webRootPath = app.Environment.WebRootPath ?? Path.Combine(app.Environment.ContentRootPath, "wwwroot");
-Directory.CreateDirectory(webRootPath);
-app.Environment.WebRootPath = webRootPath;
-
-app.UseStaticFiles(new StaticFileOptions
+try
 {
-    FileProvider = new PhysicalFileProvider(webRootPath),
-    RequestPath = string.Empty
-});
+    Directory.CreateDirectory(webRootPath);
+    app.Environment.WebRootPath = webRootPath;
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = new PhysicalFileProvider(webRootPath),
+        RequestPath = string.Empty
+    });
+}
+catch (Exception ex)
+{
+    app.Logger.LogWarning(ex, "Could not initialize wwwroot directory at {WebRootPath}; static file serving skipped.", webRootPath);
+}
 
 app.UseCors(BarberSalon.API.DependencyInjection.CorsPolicyName);
 
