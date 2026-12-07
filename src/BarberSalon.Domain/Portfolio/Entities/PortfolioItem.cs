@@ -54,6 +54,8 @@ public sealed class PortfolioItem : BaseEntity
         string? description = null,
         Guid? staffId = null)
     {
+        Validate(title, category, beforeImageUrl, afterImageUrl);
+
         return new PortfolioItem
         {
             Title = title.Trim(),
@@ -73,12 +75,27 @@ public sealed class PortfolioItem : BaseEntity
         string? description = null,
         Guid? staffId = null)
     {
+        Validate(title, category, beforeImageUrl, afterImageUrl);
+
         Title = title.Trim();
         Category = category.Trim();
         BeforeImageUrl = beforeImageUrl.Trim();
         AfterImageUrl = afterImageUrl.Trim();
         Description = description?.Trim();
         StaffId = staffId;
+        Touch();
+    }
+
+    private static void Validate(string title, string category, string beforeImageUrl, string afterImageUrl)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+            throw new DomainException("Portfolio item title is required.");
+        if (string.IsNullOrWhiteSpace(category))
+            throw new DomainException("Portfolio item category is required.");
+        if (string.IsNullOrWhiteSpace(beforeImageUrl))
+            throw new DomainException("Before image URL is required.");
+        if (string.IsNullOrWhiteSpace(afterImageUrl))
+            throw new DomainException("After image URL is required.");
     }
 }
 

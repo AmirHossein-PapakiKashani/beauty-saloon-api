@@ -1,4 +1,5 @@
 using BarberSalon.Application.Auth.Interfaces;
+using BarberSalon.Application.Common;
 using BarberSalon.Domain.Auth.Entities;
 using BarberSalon.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -22,8 +23,9 @@ public sealed class UserRepository : IUserRepository
     /// <inheritdoc/>
     public async Task<User?> GetByPhoneNumberAsync(string phoneNumber, CancellationToken cancellationToken = default)
     {
+        var normalized = PhoneNumberNormalizer.Normalize(phoneNumber);
         return await _context.Users
-            .FirstOrDefaultAsync(u => u.PhoneNumber == phoneNumber, cancellationToken);
+            .FirstOrDefaultAsync(u => u.PhoneNumber == normalized, cancellationToken);
     }
 
     /// <inheritdoc/>

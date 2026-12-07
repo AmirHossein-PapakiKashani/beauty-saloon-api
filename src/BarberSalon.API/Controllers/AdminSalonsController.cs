@@ -165,7 +165,7 @@ public sealed partial class AdminSalonsController : ControllerBase
             var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var fileName = $"{normalizedType}-{safeSlug}-{timestamp}-{Guid.NewGuid():N}"[..Math.Min(80, $"{normalizedType}-{safeSlug}-{timestamp}-{Guid.NewGuid():N}".Length)] + ext;
 
-            var webRoot = _env.WebRootPath ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
+            var webRoot = _env.WebRootPath ?? Path.Combine(_env.ContentRootPath, "wwwroot");
             var uploadDir = Path.Combine(webRoot, "uploads", "salons", folder);
             Directory.CreateDirectory(uploadDir);
 
@@ -175,7 +175,12 @@ public sealed partial class AdminSalonsController : ControllerBase
                 await file.CopyToAsync(stream, cancellationToken);
             }
 
-            var baseUrl = _configuration["AppBaseUrl"]?.TrimEnd('/') ?? "http://localhost:5019";
+            var configuredBaseUrl = _configuration["AppBaseUrl"]?.TrimEnd('/');
+            var baseUrl = !string.IsNullOrWhiteSpace(configuredBaseUrl)
+                ? configuredBaseUrl
+                : Request?.Host.HasValue == true
+                    ? $"{Request.Scheme}://{Request.Host}{Request.PathBase}".TrimEnd('/')
+                    : "http://localhost:5019";
             var publicUrl = $"{baseUrl}/uploads/salons/{folder}/{fileName}";
 
             var result = new UploadSalonMediaResultDto(

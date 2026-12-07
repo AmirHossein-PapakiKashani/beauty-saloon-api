@@ -215,7 +215,9 @@ public sealed class Appointment : BaseEntity
         Guid salonServiceId,
         TimeSlot timeSlot,
         decimal price,
-        string? notes = null)
+        string? notes = null,
+        IEnumerable<Guid>? additionalServiceIds = null,
+        IEnumerable<decimal>? bookedServicePrices = null)
     {
         if (Status == AppointmentStatus.Completed)
         {
@@ -227,13 +229,21 @@ public sealed class Appointment : BaseEntity
             throw new DomainException("Cannot update a cancelled appointment.");
         }
 
+        if (additionalServiceIds == null && _additionalServiceIds.Length > 0 && salonServiceId != SalonServiceId)
+        {
+            throw new DomainException("Cannot replace services on a multi-service appointment without specifying the full service list.");
+        }
+
         Validate(CustomerId, staffId, salonServiceId, timeSlot, price);
 
         StaffId = staffId;
-        if (salonServiceId != SalonServiceId)
+        if (additionalServiceIds != null)
         {
-            _additionalServiceIds = [];
-            _bookedServicePrices = [];
+            _additionalServiceIds = additionalServiceIds
+                .Where(id => id != Guid.Empty && id != salonServiceId)
+                .Distinct()
+                .ToArray();
+            _bookedServicePrices = bookedServicePrices?.ToArray() ?? [];
         }
         SalonServiceId = salonServiceId;
         TimeSlot = timeSlot;

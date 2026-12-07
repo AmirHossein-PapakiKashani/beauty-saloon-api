@@ -83,6 +83,10 @@ public sealed class StaffMemberConfiguration : IEntityTypeConfiguration<StaffMem
         builder.Property(s => s.SalonId)
             .IsRequired(false);
 
+        builder.Property(s => s.SalonScore)
+            .HasColumnType("decimal(5,2)")
+            .IsRequired(false);
+
         builder.HasIndex(s => s.SalonId)
             .HasDatabaseName("IX_StaffMembers_SalonId");
 

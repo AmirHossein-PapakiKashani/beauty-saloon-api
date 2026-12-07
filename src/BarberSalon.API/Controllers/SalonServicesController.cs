@@ -22,17 +22,32 @@ public sealed class SalonServicesController : ControllerBase
         _manager = manager;
     }
 
-    /// <summary>Returns all active salon services.</summary>
-    /// <remarks>Public endpoint — returns active services ordered by category and name.</remarks>
-    /// <param name="status">Optional filter by status (e.g. "active"). Defaults to active services.</param>
+    /// <summary>Returns salon services filtered by status or admin role.</summary>
+    /// <remarks>Returns active services by default for public callers; returns all services for Admin/SuperAdmin or when status=all.</remarks>
+    /// <param name="status">Optional filter by status ("active", "inactive", "all").</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>A list of active salon services wrapped in standard response envelope.</returns>
+    /// <returns>A list of salon services wrapped in standard response envelope.</returns>
     [HttpGet]
     [ProducesResponseType(typeof(ApiResponse<List<SalonServiceDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetAll(
         [FromQuery] string? status = null,
         CancellationToken cancellationToken = default)
     {
+        var normalizedStatus = status?.Trim().ToLowerInvariant();
+        var isAdmin = User.IsInRole("Admin") || User.IsInRole("SuperAdmin");
+
+        if (normalizedStatus == "all" || (string.IsNullOrEmpty(normalizedStatus) && isAdmin))
+        {
+            var allServices = await _manager.GetAllAsync(cancellationToken);
+            return Ok(ApiResponse<List<SalonServiceDto>>.CreateSuccess(allServices, "All salon services retrieved successfully."));
+        }
+
+        if (normalizedStatus is "inactive" or "archived")
+        {
+            var inactiveServices = await _manager.GetAllInactiveAsync(cancellationToken);
+            return Ok(ApiResponse<List<SalonServiceDto>>.CreateSuccess(inactiveServices, "Inactive salon services retrieved successfully."));
+        }
+
         var services = await _manager.GetAllActiveAsync(cancellationToken);
         return Ok(ApiResponse<List<SalonServiceDto>>.CreateSuccess(services, "Active salon services retrieved successfully."));
     }
@@ -46,8 +61,15 @@ public sealed class SalonServicesController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object?>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken = default)
     {
-        var service = await _manager.GetByIdAsync(id, cancellationToken);
-        return Ok(ApiResponse<SalonServiceDto>.CreateSuccess(service, "Salon service retrieved successfully."));
+        try
+        {
+            var service = await _manager.GetByIdAsync(id, cancellationToken);
+            return Ok(ApiResponse<SalonServiceDto>.CreateSuccess(service, "Salon service retrieved successfully."));
+        }
+        catch (NotFoundException ex)
+        {
+            return NotFound(new ApiResponse<object?>(null, false, ex.Message));
+        }
     }
 
     /// <summary>Creates and persists a new salon service.</summary>
@@ -94,6 +116,27 @@ public sealed class SalonServicesController : ControllerBase
         }
     }
 
+    /// <summary>Toggles or updates the active status of a salon service.</summary>
+    [HttpPatch("{id:guid}/toggle-active")]
+    [HttpPatch("{id:guid}/status")]
+    [ProducesResponseType(typeof(ApiResponse<SalonServiceDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object?>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ToggleActive(
+        Guid id,
+        [FromBody] ToggleServiceStatusRequest? request = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var updated = await _manager.SetActiveStatusAsync(id, request?.IsActive, cancellationToken);
+            return Ok(ApiResponse<SalonServiceDto>.CreateSuccess(updated, "Salon service status updated successfully."));
+        }
+        catch (NotFoundException ex)
+        {
+            return NotFound(new ApiResponse<object?>(null, false, ex.Message));
+        }
+    }
+
     /// <summary>Archives (soft deletes) a salon service.</summary>
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(typeof(ApiResponse<object?>), StatusCodes.Status200OK)]
@@ -113,4 +156,6 @@ public sealed class SalonServicesController : ControllerBase
         }
     }
 }
+
+public sealed record ToggleServiceStatusRequest(bool? IsActive = null);
 

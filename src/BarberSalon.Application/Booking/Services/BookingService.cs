@@ -7,6 +7,7 @@ using BarberSalon.Application.Booking.DTOs;
 using BarberSalon.Application.Booking.Interfaces;
 using BarberSalon.Application.Common.Exceptions;
 using BarberSalon.Application.Common.Interfaces;
+using BarberSalon.Application.Reviews.Interfaces;
 using BarberSalon.Application.SalonServices.Interfaces;
 using BarberSalon.Application.Staff.Interfaces;
 using BarberSalon.Domain.Auth.Entities;
@@ -38,6 +39,7 @@ public sealed class BookingService
     private readonly IStaffLeaveRequestRepository? _leaveRequestRepository;
     private readonly ICustomerRepository? _customerRepository;
     private readonly LoyaltyService? _loyaltyService;
+    private readonly IReviewRepository? _reviewRepository;
 
     /// <summary>
     /// Initializes a new instance of <see cref="BookingService"/> with all required dependencies.
@@ -58,7 +60,8 @@ public sealed class BookingService
         IClock clock,
         IStaffLeaveRequestRepository? leaveRequestRepository = null,
         ICustomerRepository? customerRepository = null,
-        LoyaltyService? loyaltyService = null)
+        LoyaltyService? loyaltyService = null,
+        IReviewRepository? reviewRepository = null)
     {
         _appointmentRepository = appointmentRepository;
         _staffRepository = staffRepository;
@@ -69,6 +72,7 @@ public sealed class BookingService
         _leaveRequestRepository = leaveRequestRepository;
         _customerRepository = customerRepository;
         _loyaltyService = loyaltyService;
+        _reviewRepository = reviewRepository;
     }
 
 
@@ -116,7 +120,12 @@ public sealed class BookingService
             throw new ValidationException("StaffId is required.");
         }
 
-        if (request.ServiceId == Guid.Empty)
+        if (request.ServiceIds != null && request.ServiceIds.Any(id => id == Guid.Empty))
+        {
+            throw new ValidationException("ServiceIds cannot contain empty identifiers.");
+        }
+
+        if (request.ServiceId == Guid.Empty && (request.ServiceIds == null || request.ServiceIds.Count == 0))
         {
             throw new ValidationException("ServiceId is required.");
         }
@@ -368,31 +377,79 @@ public sealed class BookingService
             throw new NotFoundException(nameof(StaffMember), request.StaffId);
         }
 
-        var service = await _salonServiceRepository.GetByIdAsync(request.SalonServiceId, cancellationToken);
-        if (service == null || !service.IsActive)
+        if (request.ServiceIds != null && request.ServiceIds.Any(id => id == Guid.Empty))
         {
-            throw new NotFoundException(nameof(SalonService), request.SalonServiceId);
+            throw new ValidationException("ServiceIds cannot contain empty identifiers.");
         }
 
-        EnsureStaffPerformsService(staff, service);
-        var serviceNames = new List<string> { service.Name };
-        var preserveBundle = service.Id == appointment.SalonServiceId && appointment.ServiceIds.Count > 1;
-        var duration = service.DurationMinutes > 0 ? service.DurationMinutes : 30;
-        if (preserveBundle)
+        List<string> serviceNames;
+        bool preserveBundle;
+        int duration;
+        Guid primaryServiceId;
+        IEnumerable<Guid>? updatedAdditionalIds = null;
+        IEnumerable<decimal>? updatedBookedPrices = null;
+        decimal? computedMultiPrice = null;
+
+        if (request.ServiceIds is { Count: > 0 })
         {
-            foreach (var additionalId in appointment.ServiceIds.Skip(1))
+            var distinctServiceIds = request.ServiceIds.Distinct().ToList();
+            var bundleServices = new List<SalonService>();
+            foreach (var sid in distinctServiceIds)
             {
-                var additionalService = await _salonServiceRepository.GetByIdAsync(additionalId, cancellationToken);
-                if (additionalService == null || !additionalService.IsActive)
+                var bundleService = await _salonServiceRepository.GetByIdAsync(sid, cancellationToken);
+                if (bundleService == null || !bundleService.IsActive)
                 {
-                    throw new NotFoundException(nameof(SalonService), additionalId);
+                    throw new NotFoundException(nameof(SalonService), sid);
                 }
 
-                EnsureStaffPerformsService(staff, additionalService);
-                serviceNames.Add(additionalService.Name);
+                EnsureStaffPerformsService(staff, bundleService);
+                bundleServices.Add(bundleService);
             }
 
-            duration = (int)(appointment.TimeSlot.EndTime - appointment.TimeSlot.StartTime).TotalMinutes;
+            primaryServiceId = bundleServices[0].Id;
+            serviceNames = bundleServices.Select(s => s.Name).ToList();
+            duration = bundleServices.Sum(s => s.DurationMinutes > 0 ? s.DurationMinutes : 30);
+            var prices = bundleServices.Select(s => staff.GetServicePrice(s.Id, s.Price)).ToArray();
+            updatedAdditionalIds = distinctServiceIds.Skip(1).ToArray();
+            updatedBookedPrices = prices;
+            computedMultiPrice = prices.Sum();
+            preserveBundle = true;
+        }
+        else
+        {
+            if (appointment.ServiceIds.Count > 1 && request.SalonServiceId != appointment.SalonServiceId)
+            {
+                throw new ValidationException("امکان تغییر خدمت اصلی در نوبت چندسرویسه بدون ارسال لیست خدمات وجود ندارد.");
+            }
+
+            var service = await _salonServiceRepository.GetByIdAsync(request.SalonServiceId, cancellationToken);
+            if (service == null || !service.IsActive)
+            {
+                throw new NotFoundException(nameof(SalonService), request.SalonServiceId);
+            }
+
+            EnsureStaffPerformsService(staff, service);
+            primaryServiceId = service.Id;
+            serviceNames = [service.Name];
+            preserveBundle = service.Id == appointment.SalonServiceId && appointment.ServiceIds.Count > 1;
+            duration = service.DurationMinutes > 0 ? service.DurationMinutes : 30;
+            if (preserveBundle)
+            {
+                foreach (var additionalId in appointment.ServiceIds.Skip(1))
+                {
+                    var additionalService = await _salonServiceRepository.GetByIdAsync(additionalId, cancellationToken);
+                    if (additionalService == null || !additionalService.IsActive)
+                    {
+                        throw new NotFoundException(nameof(SalonService), additionalId);
+                    }
+
+                    EnsureStaffPerformsService(staff, additionalService);
+                    serviceNames.Add(additionalService.Name);
+                }
+
+                duration = (int)(appointment.TimeSlot.EndTime - appointment.TimeSlot.StartTime).TotalMinutes;
+            }
+            computedMultiPrice = preserveBundle || service.Price <= 0 ? appointment.Price : service.Price;
         }
 
         var timeSlot = CreateScheduledTimeSlot(staff, date, startTime, duration);
@@ -410,11 +467,18 @@ public sealed class BookingService
             throw new ValidationException("The selected time slot is already booked for this staff member.");
         }
 
-        var price = request.Price ?? (preserveBundle || service.Price <= 0 ? appointment.Price : service.Price);
+        var price = request.Price ?? computedMultiPrice ?? appointment.Price;
 
         try
         {
-            appointment.UpdateDetails(staff.Id, service.Id, timeSlot, price, request.Notes);
+            appointment.UpdateDetails(
+                staff.Id,
+                primaryServiceId,
+                timeSlot,
+                price,
+                request.Notes,
+                updatedAdditionalIds,
+                updatedBookedPrices);
         }
         catch (DomainException ex)
         {
@@ -853,33 +917,37 @@ public sealed class BookingService
         int? durationMinutes = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(dateString))
-        {
-            throw new ValidationException("Date cannot be empty. Expected yyyy-MM-dd format.");
-        }
+        return await GetAvailableTimeSlotsAsync(dateString, staffId, durationMinutes, null, cancellationToken);
+    }
 
-        if (!DateOnly.TryParseExact(dateString.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
-        {
-            throw new ValidationException($"Invalid date format '{dateString}'. Expected yyyy-MM-dd format.");
-        }
-
-        return await GetAvailableTimeSlotsAsync(date, staffId, durationMinutes, cancellationToken);
+    public async Task<List<TimeSlotDto>> GetAvailableTimeSlotsAsync(
+        string dateString,
+        Guid? staffId,
+        int? durationMinutes,
+        IReadOnlyList<Guid>? serviceIds,
+        CancellationToken cancellationToken = default)
+    {
+        var date = ParseRequiredDate(dateString);
+        return await GetAvailableTimeSlotsAsync(date, staffId, durationMinutes, serviceIds, cancellationToken);
     }
 
     /// <summary>
     /// Calculates available time slots for a given <see cref="DateOnly"/> date and optional staff member.
     /// </summary>
-    /// <param name="date">The requested booking date.</param>
-    /// <param name="staffId">Optional staff member identifier. If omitted, checks salon-wide availability.</param>
-    /// <param name="durationMinutes">Optional service duration in minutes to verify slot capacity.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>A list of <see cref="TimeSlotDto"/> representing all daily slots and their availability.</returns>
-    /// <exception cref="ValidationException">Thrown when the date is in the past.</exception>
-    /// <exception cref="NotFoundException">Thrown when the specified staff member does not exist or is inactive.</exception>
-    public async Task<List<TimeSlotDto>> GetAvailableTimeSlotsAsync(
+    public Task<List<TimeSlotDto>> GetAvailableTimeSlotsAsync(
         DateOnly date,
         Guid? staffId = null,
         int? durationMinutes = null,
+        CancellationToken cancellationToken = default)
+    {
+        return GetAvailableTimeSlotsAsync(date, staffId, durationMinutes, null, cancellationToken);
+    }
+
+    public async Task<List<TimeSlotDto>> GetAvailableTimeSlotsAsync(
+        DateOnly date,
+        Guid? staffId,
+        int? durationMinutes,
+        IReadOnlyList<Guid>? serviceIds,
         CancellationToken cancellationToken = default)
     {
         var now = SalonTime.FromUtc(_clock.UtcNow);
@@ -891,8 +959,15 @@ public sealed class BookingService
 
         cancellationToken.ThrowIfCancellationRequested();
 
+        var distinctServiceIds = NormalizeServiceIds(serviceIds);
+        var services = await LoadActiveServicesAsync(distinctServiceIds, cancellationToken);
+        var requiredDuration = durationMinutes.HasValue && durationMinutes.Value > 0
+            ? durationMinutes.Value
+            : services.Count > 0
+                ? services.Sum(s => s.DurationMinutes > 0 ? s.DurationMinutes : SlotIntervalMinutes)
+                : SlotIntervalMinutes;
+
         var dailySlotTimes = GenerateDailySlotTimes();
-        var requiredDuration = durationMinutes.HasValue && durationMinutes.Value > 0 ? durationMinutes.Value : SlotIntervalMinutes;
 
         List<StaffMember> activeStaff;
         List<Appointment> appointments;
@@ -902,51 +977,222 @@ public sealed class BookingService
             if (staff == null || !staff.IsActive)
                 throw new NotFoundException(nameof(StaffMember), id);
 
+            if (distinctServiceIds.Count > 0 && !distinctServiceIds.All(sid => staff.ServiceIds.Contains(sid)))
+            {
+                return dailySlotTimes.Select(time => new TimeSlotDto(time.ToString("HH:mm"), false)).ToList();
+            }
+
             activeStaff = [staff];
             appointments = await _appointmentRepository.GetByStaffAndDateAsync(id, date, cancellationToken);
         }
         else
         {
             activeStaff = await _staffRepository.GetAllActiveAsync(cancellationToken);
+            if (distinctServiceIds.Count > 0)
+            {
+                activeStaff = activeStaff
+                    .Where(s => distinctServiceIds.All(sid => s.ServiceIds.Contains(sid)))
+                    .ToList();
+            }
+
             if (activeStaff.Count == 0)
                 return dailySlotTimes.Select(time => new TimeSlotDto(time.ToString("HH:mm"), false)).ToList();
 
             appointments = await _appointmentRepository.GetByDateAsync(date, cancellationToken);
         }
 
-        var appointmentsByStaff = appointments.Where(a => a.Status is not (AppointmentStatus.Cancelled or AppointmentStatus.NoShow))
-            .ToLookup(a => a.StaffId);
-        var startOfDay = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-        var endOfDay = date.ToDateTime(TimeOnly.MaxValue, DateTimeKind.Utc);
-        var schedules = new List<((TimeOnly Start, TimeOnly End) Shift, IEnumerable<Appointment> Appointments, List<StaffLeaveRequest> Leaves)>();
-        foreach (var staff in activeStaff)
-        {
-            if (GetStaffShift(staff, date) is not { } shift)
-                continue;
-
-            var leaves = _leaveRequestRepository == null ? new List<StaffLeaveRequest>() :
-                await _leaveRequestRepository.GetApprovedByStaffAndDateRangeAsync(staff.Id, startOfDay, endOfDay, cancellationToken);
-            schedules.Add((shift, appointmentsByStaff[staff.Id], leaves));
-        }
+        var schedules = await BuildStaffSchedulesAsync(date, activeStaff, appointments, cancellationToken);
 
         var result = new List<TimeSlotDto>(dailySlotTimes.Count);
         foreach (var startTime in dailySlotTimes)
         {
-            var startsAt = date.ToDateTime(startTime, DateTimeKind.Utc);
-            var available = date.ToDateTime(startTime) >= now && requiredDuration <= (OperatingClosing - startTime).TotalMinutes;
-            if (available)
-            {
-                var endTime = startTime.AddMinutes(requiredDuration);
-                var endsAt = date.ToDateTime(endTime, DateTimeKind.Utc);
-                var candidate = TimeSlot.Create(date, startTime, endTime);
-                available = schedules.Any(s => startTime >= s.Shift.Start && endTime <= s.Shift.End
-                    && !s.Appointments.Any(a => a.TimeSlot.OverlapsWith(candidate))
-                    && !s.Leaves.Any(l => l.StartDate < endsAt && l.EndDate > startsAt));
-            }
+            var available = schedules.Values.Any(s => IsSlotAvailableForSchedule(date, now, startTime, requiredDuration, s));
             result.Add(new TimeSlotDto(startTime.ToString("HH:mm"), available));
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Returns per-staff comparison details (salon score, customer satisfaction rating, total price/duration,
+    /// and conflict-free time slots) for the given date and selected services.
+    /// </summary>
+    public async Task<List<StaffComparisonAvailabilityDto>> GetStaffComparisonAvailabilityAsync(
+        string dateString,
+        IReadOnlyList<Guid>? serviceIds = null,
+        int? durationMinutes = null,
+        CancellationToken cancellationToken = default)
+    {
+        var date = ParseRequiredDate(dateString);
+        var now = SalonTime.FromUtc(_clock.UtcNow);
+        if (date < DateOnly.FromDateTime(now))
+        {
+            throw new ValidationException("Date cannot be in the past.");
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var distinctServiceIds = NormalizeServiceIds(serviceIds);
+        var services = await LoadActiveServicesAsync(distinctServiceIds, cancellationToken);
+        var totalDuration = durationMinutes.HasValue && durationMinutes.Value > 0
+            ? durationMinutes.Value
+            : services.Count > 0
+                ? services.Sum(s => s.DurationMinutes > 0 ? s.DurationMinutes : SlotIntervalMinutes)
+                : SlotIntervalMinutes;
+
+        var activeStaff = await _staffRepository.GetAllActiveAsync(cancellationToken);
+        var eligibleStaff = distinctServiceIds.Count > 0
+            ? activeStaff.Where(s => distinctServiceIds.All(sid => s.ServiceIds.Contains(sid))).ToList()
+            : activeStaff;
+
+        if (eligibleStaff.Count == 0)
+        {
+            return [];
+        }
+
+        var appointments = await _appointmentRepository.GetByDateAsync(date, cancellationToken);
+        var schedules = await BuildStaffSchedulesAsync(date, eligibleStaff, appointments, cancellationToken);
+        var reviewsByStaff = await Common.StaffReviewAggregator.LoadByStaffAsync(_reviewRepository, cancellationToken);
+        var dailySlotTimes = GenerateDailySlotTimes();
+
+        var comparison = new List<StaffComparisonAvailabilityDto>(eligibleStaff.Count);
+        foreach (var staff in eligibleStaff)
+        {
+            var totalPrice = services.Sum(s => staff.GetServicePrice(s.Id, s.Price));
+            var hasSchedule = schedules.TryGetValue(staff.Id, out var schedule);
+            var slots = dailySlotTimes.Select(startTime =>
+            {
+                var available = hasSchedule && IsSlotAvailableForSchedule(date, now, startTime, totalDuration, schedule);
+                return new TimeSlotDto(startTime.ToString("HH:mm"), available);
+            }).ToList();
+
+            var availableTimes = slots.Where(s => s.Available).Select(s => s.Time).ToList();
+            decimal? customerRatingAverage = null;
+            var customerReviewCount = 0;
+            if (reviewsByStaff.TryGetValue(staff.Id, out var stats))
+            {
+                customerRatingAverage = stats.Average;
+                customerReviewCount = stats.Count;
+            }
+
+            comparison.Add(new StaffComparisonAvailabilityDto(
+                staff.Id,
+                staff.FullName,
+                staff.Slug,
+                staff.Role,
+                staff.Bio,
+                staff.YearsExperience,
+                staff.AvatarUrl,
+                staff.SalonScore,
+                customerRatingAverage,
+                customerReviewCount,
+                totalPrice,
+                totalDuration,
+                slots,
+                availableTimes,
+                true));
+        }
+
+        return comparison
+            .OrderByDescending(c => c.SalonScore ?? -1m)
+            .ThenByDescending(c => c.CustomerRatingAverage ?? -1m)
+            .ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private static DateOnly ParseRequiredDate(string dateString)
+    {
+        if (string.IsNullOrWhiteSpace(dateString))
+        {
+            throw new ValidationException("Date cannot be empty. Expected yyyy-MM-dd format.");
+        }
+
+        if (!DateOnly.TryParseExact(dateString.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+        {
+            throw new ValidationException($"Invalid date format '{dateString}'. Expected yyyy-MM-dd format.");
+        }
+
+        return date;
+    }
+
+    private static List<Guid> NormalizeServiceIds(IReadOnlyList<Guid>? serviceIds) =>
+        serviceIds == null
+            ? []
+            : serviceIds.Where(id => id != Guid.Empty).Distinct().ToList();
+
+    private async Task<List<SalonService>> LoadActiveServicesAsync(
+        IReadOnlyList<Guid> distinctServiceIds,
+        CancellationToken cancellationToken)
+    {
+        var services = new List<SalonService>(distinctServiceIds.Count);
+        foreach (var sid in distinctServiceIds)
+        {
+            var service = await _salonServiceRepository.GetByIdAsync(sid, cancellationToken);
+            if (service == null || !service.IsActive)
+            {
+                throw new NotFoundException(nameof(SalonService), sid);
+            }
+
+            services.Add(service);
+        }
+
+        return services;
+    }
+
+    private async Task<Dictionary<Guid, ((TimeOnly Start, TimeOnly End) Shift, IEnumerable<Appointment> Appointments, List<StaffLeaveRequest> Leaves)>>
+        BuildStaffSchedulesAsync(
+            DateOnly date,
+            List<StaffMember> activeStaff,
+            List<Appointment> appointments,
+            CancellationToken cancellationToken)
+    {
+        var appointmentsByStaff = appointments
+            .Where(a => a.Status is not (AppointmentStatus.Cancelled or AppointmentStatus.NoShow))
+            .ToLookup(a => a.StaffId);
+        var startOfDay = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        var endOfDay = date.ToDateTime(TimeOnly.MaxValue, DateTimeKind.Utc);
+
+        var schedules = new Dictionary<Guid, ((TimeOnly Start, TimeOnly End), IEnumerable<Appointment>, List<StaffLeaveRequest>)>();
+        foreach (var staff in activeStaff)
+        {
+            if (GetStaffShift(staff, date) is not { } shift)
+            {
+                continue;
+            }
+
+            var leaves = _leaveRequestRepository == null
+                ? new List<StaffLeaveRequest>()
+                : await _leaveRequestRepository.GetApprovedByStaffAndDateRangeAsync(staff.Id, startOfDay, endOfDay, cancellationToken);
+            schedules[staff.Id] = (shift, appointmentsByStaff[staff.Id], leaves);
+        }
+
+        return schedules;
+    }
+
+    private static bool IsSlotAvailableForSchedule(
+        DateOnly date,
+        DateTime now,
+        TimeOnly startTime,
+        int requiredDuration,
+        ((TimeOnly Start, TimeOnly End) Shift, IEnumerable<Appointment> Appointments, List<StaffLeaveRequest> Leaves) schedule)
+    {
+        if (date.ToDateTime(startTime) < now || requiredDuration > (OperatingClosing - startTime).TotalMinutes)
+        {
+            return false;
+        }
+
+        var endTime = startTime.AddMinutes(requiredDuration);
+        if (startTime < schedule.Shift.Start || endTime > schedule.Shift.End)
+        {
+            return false;
+        }
+
+        var startsAt = date.ToDateTime(startTime, DateTimeKind.Utc);
+        var endsAt = date.ToDateTime(endTime, DateTimeKind.Utc);
+        var candidate = TimeSlot.Create(date, startTime, endTime);
+
+        return !schedule.Appointments.Any(a => a.TimeSlot.OverlapsWith(candidate))
+            && !schedule.Leaves.Any(l => l.StartDate < endsAt && l.EndDate > startsAt);
     }
 
     private static AppointmentDto MapToDto(

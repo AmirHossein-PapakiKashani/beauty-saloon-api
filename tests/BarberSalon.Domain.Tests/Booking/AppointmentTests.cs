@@ -249,4 +249,27 @@ public class AppointmentTests
         cancelledApt.Cancel();
         cancelledApt.BlocksSlot(_sampleDate, new TimeOnly(10, 0)).Should().BeFalse();
     }
+
+    [Fact]
+    public void Appointment_UpdateDetails_WhenMultiServiceAndPrimaryServiceChangesWithoutServiceList_ThrowsDomainException()
+    {
+        var primaryServiceId = Guid.NewGuid();
+        var secondaryServiceId = Guid.NewGuid();
+        var otherServiceId = Guid.NewGuid();
+        var staffId = Guid.NewGuid();
+        var appointment = Appointment.Create(
+            Guid.NewGuid(),
+            staffId,
+            primaryServiceId,
+            _sampleTimeSlot,
+            300000m,
+            additionalServiceIds: [secondaryServiceId],
+            bookedServicePrices: [150000m, 150000m]);
+
+        var act = () => appointment.UpdateDetails(staffId, otherServiceId, _sampleTimeSlot, 200000m);
+
+        act.Should().Throw<DomainException>()
+            .WithMessage("*multi-service*");
+        appointment.ServiceIds.Should().Equal(primaryServiceId, secondaryServiceId);
+    }
 }

@@ -1,8 +1,10 @@
 using BarberSalon.Application.Auth.Interfaces;
 using BarberSalon.Application.Booking.Interfaces;
 
+using BarberSalon.Application.Common;
 using BarberSalon.Application.Common.Exceptions;
 using BarberSalon.Application.Common.Interfaces;
+using BarberSalon.Application.Reviews.Interfaces;
 using BarberSalon.Application.SalonServices.Interfaces;
 using BarberSalon.Application.Staff.DTOs;
 using BarberSalon.Application.Staff.Interfaces;
@@ -21,6 +23,7 @@ public sealed class StaffService
     private readonly IAppointmentRepository? _appointmentRepository;
     private readonly ISalonServiceRepository? _salonServiceRepository;
     private readonly IUserRepository? _userRepository;
+    private readonly IReviewRepository? _reviewRepository;
 
     /// <summary>Initializes a new instance of <see cref="StaffService"/>.</summary>
     public StaffService(
@@ -28,27 +31,31 @@ public sealed class StaffService
         IUnitOfWork unitOfWork,
         IAppointmentRepository? appointmentRepository = null,
         ISalonServiceRepository? salonServiceRepository = null,
-        IUserRepository? userRepository = null)
+        IUserRepository? userRepository = null,
+        IReviewRepository? reviewRepository = null)
     {
         _repository = repository;
         _unitOfWork = unitOfWork;
         _appointmentRepository = appointmentRepository;
         _salonServiceRepository = salonServiceRepository;
         _userRepository = userRepository;
+        _reviewRepository = reviewRepository;
     }
 
     /// <summary>Returns all active staff members as DTOs.</summary>
     public async Task<List<StaffDto>> GetAllActiveAsync(CancellationToken cancellationToken = default)
     {
         var staff = await _repository.GetAllActiveAsync(cancellationToken);
-        return staff.Select(MapToDto).ToList();
+        var reviews = await StaffReviewAggregator.LoadByStaffAsync(_reviewRepository, cancellationToken);
+        return staff.Select(s => MapToDto(s, reviews)).ToList();
     }
 
     /// <summary>Returns all staff members (active and archived) as DTOs. For Admin use.</summary>
     public async Task<List<StaffDto>> GetAllAsync(CancellationToken cancellationToken = default)
     {
         var staff = await _repository.GetAllAsync(cancellationToken);
-        return staff.Select(MapToDto).ToList();
+        var reviews = await StaffReviewAggregator.LoadByStaffAsync(_reviewRepository, cancellationToken);
+        return staff.Select(s => MapToDto(s, reviews)).ToList();
     }
 
     /// <summary>Returns a single staff member by identifier.</summary>
@@ -58,7 +65,8 @@ public sealed class StaffService
         var member = await _repository.GetByIdAsync(id, cancellationToken)
             ?? throw new NotFoundException(nameof(StaffMember), id);
 
-        return MapToDto(member);
+        var reviews = await StaffReviewAggregator.LoadByStaffAsync(_reviewRepository, cancellationToken);
+        return MapToDto(member, reviews);
     }
 
     /// <summary>Returns a single staff member by URL slug.</summary>
@@ -68,14 +76,40 @@ public sealed class StaffService
         var member = await _repository.GetBySlugAsync(slug, cancellationToken)
             ?? throw new NotFoundException(nameof(StaffMember), slug);
 
-        return MapToDto(member);
+        var reviews = await StaffReviewAggregator.LoadByStaffAsync(_reviewRepository, cancellationToken);
+        return MapToDto(member, reviews);
     }
 
     /// <summary>Returns active staff members who provide the specified salon service.</summary>
     public async Task<List<StaffDto>> GetByServiceIdAsync(Guid serviceId, CancellationToken cancellationToken = default)
     {
         var staff = await _repository.GetByServiceIdAsync(serviceId, cancellationToken);
-        return staff.Select(MapToDto).ToList();
+        var reviews = await StaffReviewAggregator.LoadByStaffAsync(_reviewRepository, cancellationToken);
+        return staff.Select(s => MapToDto(s, reviews)).ToList();
+    }
+
+    /// <summary>Returns active staff members who provide all specified salon services.</summary>
+    public async Task<List<StaffDto>> GetByServiceIdsAsync(
+        IReadOnlyList<Guid> serviceIds,
+        CancellationToken cancellationToken = default)
+    {
+        var distinct = serviceIds.Where(id => id != Guid.Empty).Distinct().ToList();
+        if (distinct.Count == 0)
+        {
+            return await GetAllActiveAsync(cancellationToken);
+        }
+
+        if (distinct.Count == 1)
+        {
+            return await GetByServiceIdAsync(distinct[0], cancellationToken);
+        }
+
+        var activeStaff = await _repository.GetAllActiveAsync(cancellationToken);
+        var reviews = await StaffReviewAggregator.LoadByStaffAsync(_reviewRepository, cancellationToken);
+        return activeStaff
+            .Where(s => distinct.All(id => s.ServiceIds.Contains(id)))
+            .Select(s => MapToDto(s, reviews))
+            .ToList();
     }
 
     /// <summary>Returns a staff member by linked user ID, or null if not found.</summary>
@@ -100,10 +134,15 @@ public sealed class StaffService
         if (slugExists)
             throw new ValidationException($"A staff member with slug '{request.Slug}' already exists.");
 
+        var normalizedPhone = PhoneNumberNormalizer.Normalize(request.Phone);
+        var phoneOwner = await _repository.GetByPhoneNumberAsync(normalizedPhone, cancellationToken);
+        if (phoneOwner is not null)
+            throw new ValidationException("این شماره موبایل قبلاً برای پرسنل دیگری ثبت شده است.");
+
         var member = StaffMember.Create(
             request.Name,
             request.Slug,
-            request.Phone,
+            normalizedPhone,
             request.Bio,
             request.Role,
             request.YearsExperience,
@@ -128,6 +167,13 @@ public sealed class StaffService
             member.AssignToSalon(request.SalonId.Value);
         }
 
+        if (request.SalonScore.HasValue)
+        {
+            member.SetSalonScore(request.SalonScore);
+        }
+
+        await SyncLinkedUserAsStaffAsync(member, normalizedPhone, cancellationToken);
+
         await _repository.AddAsync(member, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -149,10 +195,15 @@ public sealed class StaffService
                 throw new ValidationException($"A staff member with slug '{request.Slug}' already exists.");
         }
 
+        var normalizedPhone = PhoneNumberNormalizer.Normalize(request.Phone);
+        var phoneOwner = await _repository.GetByPhoneNumberAsync(normalizedPhone, cancellationToken);
+        if (phoneOwner is not null && phoneOwner.Id != id)
+            throw new ValidationException("این شماره موبایل قبلاً برای پرسنل دیگری ثبت شده است.");
+
         member.Update(
             request.Name,
             request.Slug,
-            request.Phone,
+            normalizedPhone,
             request.Bio,
             request.Role,
             request.YearsExperience,
@@ -178,10 +229,34 @@ public sealed class StaffService
             member.AssignToSalon(request.SalonId.Value);
         }
 
+        if (request.SalonScore.HasValue)
+        {
+            member.SetSalonScore(request.SalonScore);
+        }
+
+        await SyncLinkedUserAsStaffAsync(member, normalizedPhone, cancellationToken);
+
         _repository.Update(member);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return MapToDto(member);
+    }
+
+    private async Task SyncLinkedUserAsStaffAsync(StaffMember member, string normalizedPhone, CancellationToken cancellationToken)
+    {
+        if (_userRepository is null) return;
+
+        var user = await _userRepository.GetByPhoneNumberAsync(normalizedPhone, cancellationToken);
+        if (user is null) return;
+
+        if (member.UserId is null)
+            member.LinkUser(user.Id);
+
+        if (user.Role == Domain.Auth.Enums.UserRole.Customer)
+        {
+            user.UpdateRole(Domain.Auth.Enums.UserRole.Staff);
+            _userRepository.Update(user);
+        }
     }
 
     /// <summary>Allows a staff member to self-update their bio and avatar.</summary>
@@ -297,25 +372,43 @@ public sealed class StaffService
         await _unitOfWork.SaveChangesAsync(cancellationToken);
     }
 
-    internal static StaffDto MapToDto(StaffMember s) => new(
-        s.Id,
-        s.Slug,
-        s.FullName,
-        s.PhoneNumber,
-        s.Bio,
-        s.Role,
-        s.IsActive,
-        s.ServiceIds,
-        0,
-        s.YearsExperience,
-        s.Specialties,
-        s.WorkingHoursJson,
-        s.CreatedAt,
-        s.UpdatedAt,
-        s.ServicePrices,
-        s.AvatarUrl,
-        s.DefaultCommissionRate,
-        s.ServiceCommissionRates,
-        s.SalonId
-    );
+    internal static StaffDto MapToDto(StaffMember s) => MapToDto(s, null);
+
+    internal static StaffDto MapToDto(
+        StaffMember s,
+        IReadOnlyDictionary<Guid, (decimal Average, int Count)>? reviewStats)
+    {
+        decimal? avgRating = null;
+        var reviewCount = 0;
+        if (reviewStats != null && reviewStats.TryGetValue(s.Id, out var stats))
+        {
+            avgRating = stats.Average;
+            reviewCount = stats.Count;
+        }
+
+        return new StaffDto(
+            s.Id,
+            s.Slug,
+            s.FullName,
+            s.PhoneNumber,
+            s.Bio,
+            s.Role,
+            s.IsActive,
+            s.ServiceIds,
+            0,
+            s.YearsExperience,
+            s.Specialties,
+            s.WorkingHoursJson,
+            s.CreatedAt,
+            s.UpdatedAt,
+            s.ServicePrices,
+            s.AvatarUrl,
+            s.DefaultCommissionRate,
+            s.ServiceCommissionRates,
+            s.SalonId,
+            s.SalonScore,
+            avgRating,
+            reviewCount
+        );
+    }
 }

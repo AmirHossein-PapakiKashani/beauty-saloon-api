@@ -5,4 +5,5 @@ namespace BarberSalon.Application.Auth.DTOs;
 /// </summary>
 /// <param name="Sent">Whether the OTP was dispatched successfully.</param>
 /// <param name="ExpiresInSeconds">The remaining lifespan of the code in seconds (default 300).</param>
-public sealed record SendOtpResponse(bool Sent, int ExpiresInSeconds);
+/// <param name="CooldownSeconds">Minimum wait seconds before requesting another OTP.</param>
+public sealed record SendOtpResponse(bool Sent, int ExpiresInSeconds, int CooldownSeconds = 90);

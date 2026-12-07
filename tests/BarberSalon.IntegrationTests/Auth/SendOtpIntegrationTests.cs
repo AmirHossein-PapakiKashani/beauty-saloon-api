@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using BarberSalon.Application.Auth.DTOs;
+using BarberSalon.Domain.Auth.Entities;
 using BarberSalon.Infrastructure.Persistence;
 using BarberSalon.IntegrationTests.Helpers;
 using FluentAssertions;
@@ -90,18 +91,19 @@ public class SendOtpIntegrationTests : IClassFixture<BarberSalonWebFactory>
     }
 
     [Fact]
-    public async Task SendOtp_WhenCalledMultipleTimes_InvalidatesPreviousCodesInDatabase()
+    public async Task SendOtp_AfterCooldownExpires_InvalidatesPreviousCodesInDatabase()
     {
         // Arrange
         var phone = "09129998877";
-        var request = new SendOtpRequest(phone);
+        using (var seedScope = _factory.Services.CreateScope())
+        {
+            var seedDb = seedScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            seedDb.OtpCodes.Add(OtpCode.Create(phone, "11111", DateTime.UtcNow.AddMinutes(-2)));
+            await seedDb.SaveChangesAsync();
+        }
 
-        // Act - First OTP
-        var response1 = await _client.PostAsJsonAsync(Endpoint, request);
-        response1.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        // Act - Second OTP
-        var response2 = await _client.PostAsJsonAsync(Endpoint, request);
+        // Act
+        var response2 = await _client.PostAsJsonAsync(Endpoint, new SendOtpRequest(phone));
         response2.StatusCode.Should().Be(HttpStatusCode.OK);
 
         // Assert
@@ -125,12 +127,16 @@ public class SendOtpIntegrationTests : IClassFixture<BarberSalonWebFactory>
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
-        for (var attempt = 0; attempt < 5; attempt++)
+        db.OtpCodes.Add(OtpCode.Create(phone, "99887", DateTime.UtcNow.AddMinutes(-2)));
+        await db.SaveChangesAsync();
+
+        var testPhones = new[] { "09121234501", "09121234502", "09121234503", "09121234504", phone };
+        foreach (var targetPhone in testPhones)
         {
-            using var sent = await _client.PostAsJsonAsync(Endpoint, new SendOtpRequest(phone));
+            using var sent = await _client.PostAsJsonAsync(Endpoint, new SendOtpRequest(targetPhone));
             sent.StatusCode.Should().Be(HttpStatusCode.OK);
             var code = await db.OtpCodes
-                .Where(otp => otp.PhoneNumber == phone && !otp.IsUsed)
+                .Where(otp => otp.PhoneNumber == targetPhone && !otp.IsUsed)
                 .Select(otp => otp.Code)
                 .SingleAsync();
             code.Should().MatchRegex("^[0-9]{5}$").And.NotBe("12345");
@@ -145,6 +151,24 @@ public class SendOtpIntegrationTests : IClassFixture<BarberSalonWebFactory>
         verified.StatusCode.Should().Be(HttpStatusCode.OK);
         using var replayed = await _client.PostAsJsonAsync(verifyEndpoint, request);
         replayed.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task SendOtp_WithinCooldownWindow_Returns429TooManyRequests_AndKeepsExistingOtpActive()
+    {
+        const string phone = "09126665544";
+
+        var firstResponse = await _client.PostAsJsonAsync(Endpoint, new SendOtpRequest(phone));
+        firstResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var secondResponse = await _client.PostAsJsonAsync(Endpoint, new SendOtpRequest(phone));
+        secondResponse.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        secondResponse.Headers.RetryAfter.Should().NotBeNull();
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var activeOtps = await db.OtpCodes.Where(o => o.PhoneNumber == phone && !o.IsUsed).ToListAsync();
+        activeOtps.Should().HaveCount(1);
     }
 
     private sealed record ApiResponseEnvelope<T>(T? Data, bool Success, string Message);

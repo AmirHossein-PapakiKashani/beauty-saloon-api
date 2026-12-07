@@ -322,5 +322,46 @@ public class StaffServiceTests
         result.ServicePrices.Should().ContainKey(serviceId);
         result.ServicePrices![serviceId].Should().Be(250000m);
     }
+
+    [Fact]
+    public async Task CreateAsync_WhenNormalizedPhoneAlreadyExists_ThrowsValidationException()
+    {
+        var existing = StaffMember.Create("Ali Karimi", "karimi", "09121234567", "Bio", "Barber", 5);
+        _repository.ExistsBySlugAsync("new-karimi", Arg.Any<CancellationToken>()).Returns(false);
+        _repository.GetByPhoneNumberAsync("09121234567", Arg.Any<CancellationToken>()).Returns(existing);
+
+        var request = new CreateStaffRequest(
+            "Ali Two",
+            "new-karimi",
+            "+989121234567",
+            "Bio",
+            "Barber",
+            3);
+
+        var act = () => _service.CreateAsync(request, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ValidationException>();
+    }
+
+    [Fact]
+    public async Task UpdateAsync_WhenPhoneBelongsToAnotherStaff_ThrowsValidationException()
+    {
+        var current = StaffMember.Create("Ali One", "ali-one", "09121111111", "Bio", "Barber", 5);
+        var other = StaffMember.Create("Ali Two", "ali-two", "09122222222", "Bio", "Barber", 5);
+        _repository.GetByIdAsync(current.Id, Arg.Any<CancellationToken>()).Returns(current);
+        _repository.GetByPhoneNumberAsync("09122222222", Arg.Any<CancellationToken>()).Returns(other);
+
+        var request = new UpdateStaffRequest(
+            "Ali One",
+            "ali-one",
+            "09122222222",
+            "Bio",
+            "Barber",
+            5);
+
+        var act = () => _service.UpdateAsync(current.Id, request, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ValidationException>();
+    }
 }
 

@@ -314,6 +314,96 @@ public class VerifyOtpIntegrationTests : IClassFixture<BarberSalonWebFactory>
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
+    [Fact]
+    public async Task RegisterMode_WhenPhoneAlreadyExists_Returns400OnSendAndVerifyAndDoesNotDuplicateUser()
+    {
+        const string phone = "09128881122";
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.Users.Add(User.Create(phone, DateTime.UtcNow.AddDays(-2), UserRole.Customer, "Registered User"));
+            db.OtpCodes.Add(OtpCode.Create(phone, "65432", DateTime.UtcNow));
+            await db.SaveChangesAsync();
+        }
+
+        var sendResponse = await _client.PostAsJsonAsync("/api/v1/auth/send-otp",
+            new SendOtpRequest("+989128881122", Mode: "register", Role: "staff"));
+        sendResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var sendEnvelope = await sendResponse.Content.ReadFromJsonAsync<ApiResponseEnvelope<object?>>(JsonOptions);
+        sendEnvelope!.Message.Should().Contain("ثبت شده");
+
+        var verifyResponse = await _client.PostAsJsonAsync(Endpoint,
+            new VerifyOtpRequest("+989128881122", "65432", Mode: "register", Role: "admin"));
+        verifyResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        using var verifyScope = _factory.Services.CreateScope();
+        var count = await verifyScope.ServiceProvider.GetRequiredService<AppDbContext>()
+            .Users.CountAsync(u => u.PhoneNumber == phone);
+        count.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task RegisterAsStaff_ThenLoginAgainWithoutRole_ReturnsStaffRoleInsteadOfCustomer()
+    {
+        const string phone = "09128889900";
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.OtpCodes.Add(OtpCode.Create(phone, "24680", DateTime.UtcNow));
+            await db.SaveChangesAsync();
+        }
+
+        var registerResponse = await _client.PostAsJsonAsync(Endpoint,
+            new VerifyOtpRequest(phone, "24680", Mode: "register", Role: "staff"));
+        registerResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var registered = await registerResponse.Content.ReadFromJsonAsync<ApiResponseEnvelope<VerifyOtpResponse>>(JsonOptions);
+        registered!.Data!.User!.Role.Should().Be("Staff");
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.OtpCodes.Add(OtpCode.Create(phone, "13579", DateTime.UtcNow));
+            await db.SaveChangesAsync();
+        }
+
+        var loginResponse = await _client.PostAsJsonAsync(Endpoint, new VerifyOtpRequest(phone, "13579", Mode: "login"));
+        loginResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var loggedIn = await loginResponse.Content.ReadFromJsonAsync<ApiResponseEnvelope<VerifyOtpResponse>>(JsonOptions);
+        loggedIn!.Data!.User!.Role.Should().Be("Staff");
+        loggedIn.Data.IsNewUser.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task VerifyOtp_Issues30DayToken_AndRejectsExpiredToken()
+    {
+        const string phone = "09125551234";
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.OtpCodes.Add(OtpCode.Create(phone, "77889", DateTime.UtcNow));
+            await db.SaveChangesAsync();
+        }
+
+        var response = await _client.PostAsJsonAsync(Endpoint, new VerifyOtpRequest(phone, "77889"));
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var data = json.GetProperty("data");
+        data.TryGetProperty("expiresAt", out var expiresAtProp).Should().BeTrue();
+        var expiresAt = expiresAtProp.GetDateTime();
+        expiresAt.Should().BeAfter(DateTime.UtcNow.AddDays(29));
+
+        var userId = data.GetProperty("user").GetProperty("id").GetGuid();
+        var expiredExp = DateTimeOffset.UtcNow.AddMinutes(-5).ToUnixTimeSeconds();
+        var expiredPayload = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes($"{phone}:Customer:{expiredExp}"));
+        var expiredToken = $"bs_{userId:N}_{expiredPayload}";
+
+        using var authReq = new HttpRequestMessage(HttpMethod.Get, "/api/v1/staff/me");
+        authReq.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", expiredToken);
+        var authRes = await _client.SendAsync(authReq);
+        authRes.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
     private sealed record ApiResponseEnvelope<T>(T? Data, bool Success, string Message);
 }
 

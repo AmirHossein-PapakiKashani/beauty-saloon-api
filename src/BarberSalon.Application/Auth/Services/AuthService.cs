@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using BarberSalon.Application.Auth.DTOs;
 using BarberSalon.Application.Auth.Interfaces;
+using BarberSalon.Application.Common;
 using BarberSalon.Application.Common.Exceptions;
 using BarberSalon.Application.Common.Interfaces;
 using BarberSalon.Application.Staff.Interfaces;
@@ -18,6 +19,8 @@ public sealed class AuthService
     private static readonly Regex PhoneRegex = new(@"^(?:0|\+98)?9\d{9}$", RegexOptions.Compiled);
     private static readonly Regex NumericCodeRegex = new(@"^\d{5}$", RegexOptions.Compiled);
     private const int DefaultTtlSeconds = 300;
+    public const int DefaultResendCooldownSeconds = 90;
+    public const int DefaultTokenLifetimeDays = 30;
 
     private readonly IOtpCodeRepository _otpRepository;
     private readonly IUserRepository _userRepository;
@@ -27,6 +30,7 @@ public sealed class AuthService
     private readonly IUnitOfWork _unitOfWork;
     private readonly IStaffRepository? _staffRepository;
     private readonly ILogger<AuthService>? _logger;
+    private readonly int _resendCooldownSeconds;
 
     /// <summary>
     /// Initializes a new instance of <see cref="AuthService"/>.
@@ -39,7 +43,8 @@ public sealed class AuthService
         IClock clock,
         IUnitOfWork unitOfWork,
         IStaffRepository? staffRepository = null,
-        ILogger<AuthService>? logger = null)
+        ILogger<AuthService>? logger = null,
+        int resendCooldownSeconds = DefaultResendCooldownSeconds)
     {
         _otpRepository = otpRepository;
         _userRepository = userRepository;
@@ -49,6 +54,7 @@ public sealed class AuthService
         _unitOfWork = unitOfWork;
         _staffRepository = staffRepository;
         _logger = logger;
+        _resendCooldownSeconds = Math.Max(0, resendCooldownSeconds);
     }
 
 
@@ -69,16 +75,44 @@ public sealed class AuthService
             throw new ValidationException("Phone number is required.");
         }
 
-        var normalizedPhone = NormalizePhoneNumber(request.PhoneNumber);
+        var normalizedPhone = PhoneNumberNormalizer.Normalize(request.PhoneNumber);
         if (!PhoneRegex.IsMatch(normalizedPhone))
         {
             throw new ValidationException("Invalid phone number format. Must be a valid 11-digit mobile number.");
         }
 
+        if (IsRegisterMode(request.Mode))
+        {
+            var existingUser = await _userRepository.GetByPhoneNumberAsync(normalizedPhone, cancellationToken);
+            if (existingUser is not null)
+            {
+                throw new ValidationException("این شماره موبایل از قبل ثبت شده است.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.Role))
+            {
+                _ = ParseRegistrationRole(request.Role);
+            }
+        }
+
         var now = _clock.UtcNow;
 
-        // Invalidate any previously active OTPs for this phone number
         var activeOtps = await _otpRepository.GetActiveListByPhoneNumberAsync(normalizedPhone, now, cancellationToken);
+        var latestActive = activeOtps.OrderByDescending(o => o.CreatedAt).FirstOrDefault();
+        if (latestActive is not null && _resendCooldownSeconds > 0)
+        {
+            var cooldown = TimeSpan.FromSeconds(_resendCooldownSeconds);
+            var elapsed = now - latestActive.CreatedAt;
+            if (elapsed < cooldown)
+            {
+                var remainingSeconds = Math.Max(1, (int)Math.Ceiling((cooldown - elapsed).TotalSeconds));
+                throw new RateLimitException(
+                    $"لطفاً {remainingSeconds} ثانیه دیگر برای ارسال مجدد کد صبر کنید.",
+                    remainingSeconds);
+            }
+        }
+
+        // Invalidate any previously active OTPs for this phone number
         foreach (var activeOtp in activeOtps)
         {
             activeOtp.Invalidate();
@@ -96,7 +130,7 @@ public sealed class AuthService
 
         await _smsService.SendOtpAsync(normalizedPhone, code, cancellationToken);
 
-        return new SendOtpResponse(true, DefaultTtlSeconds);
+        return new SendOtpResponse(true, DefaultTtlSeconds, _resendCooldownSeconds);
     }
 
     /// <summary>
@@ -121,10 +155,19 @@ public sealed class AuthService
             throw new ValidationException("OTP code is required.");
         }
 
-        var normalizedPhone = NormalizePhoneNumber(request.PhoneNumber);
+        var normalizedPhone = PhoneNumberNormalizer.Normalize(request.PhoneNumber);
         if (!PhoneRegex.IsMatch(normalizedPhone))
         {
             throw new ValidationException("Invalid phone number format. Must be a valid 11-digit mobile number.");
+        }
+
+        if (IsRegisterMode(request.Mode))
+        {
+            var existingForRegister = await _userRepository.GetByPhoneNumberAsync(normalizedPhone, cancellationToken);
+            if (existingForRegister is not null)
+            {
+                throw new ValidationException("این شماره موبایل از قبل ثبت شده است.");
+            }
         }
 
         var code = request.Code.Trim();
@@ -146,8 +189,6 @@ public sealed class AuthService
             throw new ValidationException("Invalid or expired OTP code.");
         }
 
-        activeOtp.MarkAsUsed(now);
-
         // Retrieve existing user or create a new user profile
         var user = await _userRepository.GetByPhoneNumberAsync(normalizedPhone, cancellationToken);
         var isNewUser = false;
@@ -158,11 +199,14 @@ public sealed class AuthService
 
         if (user is null)
         {
+            var initialRole = ResolveRegistrationRole(request.Role, matchingStaff);
+            activeOtp.MarkAsUsed(now);
+
             isNewUser = true;
-            var initialRole = matchingStaff != null ? UserRole.Staff : UserRole.Customer;
             var initialName = matchingStaff?.FullName;
 
             user = User.Create(normalizedPhone, now, initialRole, initialName);
+            user.TouchActive(now);
             await _userRepository.AddAsync(user, cancellationToken);
 
             if (matchingStaff != null)
@@ -171,10 +215,26 @@ public sealed class AuthService
                 _staffRepository?.Update(matchingStaff);
             }
         }
-        else if (matchingStaff != null && matchingStaff.UserId != user.Id)
+        else
         {
-            matchingStaff.LinkUser(user.Id);
-            _staffRepository?.Update(matchingStaff);
+            activeOtp.MarkAsUsed(now);
+
+            if (matchingStaff is { IsActive: true })
+            {
+                if (matchingStaff.UserId != user.Id)
+                {
+                    matchingStaff.LinkUser(user.Id);
+                    _staffRepository?.Update(matchingStaff);
+                }
+
+                if (user.Role == UserRole.Customer)
+                {
+                    user.UpdateRole(UserRole.Staff);
+                }
+            }
+
+            user.TouchActive(now);
+            _userRepository.Update(user);
         }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -187,27 +247,139 @@ public sealed class AuthService
             user.Role.ToString(),
             user.CreatedAt);
 
-        var token = $"bs_{user.Id:N}_{Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes($"{user.PhoneNumber}:{user.Role}"))}";
-        return new VerifyOtpResponse(true, userDto, isNewUser, token);
+        var token = CreateToken(user, user.Role, now, out var expiresAt);
+        return new VerifyOtpResponse(true, userDto, isNewUser, token, expiresAt);
+    }
+
+    internal static string CreateToken(User user, UserRole activeRole, DateTime nowUtc, out DateTime expiresAt)
+    {
+        expiresAt = nowUtc.AddDays(DefaultTokenLifetimeDays);
+        var expUnix = new DateTimeOffset(expiresAt).ToUnixTimeSeconds();
+        var payload = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes($"{user.PhoneNumber}:{activeRole}:{expUnix}"));
+        return $"bs_{user.Id:N}_{payload}";
     }
 
 
-    private static string NormalizePhoneNumber(string input)
+    private static bool IsRegisterMode(string? mode) =>
+        string.Equals(mode?.Trim(), "register", StringComparison.OrdinalIgnoreCase);
+
+    private static UserRole ResolveRegistrationRole(string? requestedRole, Domain.Staff.Entities.StaffMember? matchingStaff)
     {
-        var cleaned = input.Trim().Replace(" ", "").Replace("-", "");
-        if (cleaned.StartsWith("+98"))
+        if (string.IsNullOrWhiteSpace(requestedRole))
+            return matchingStaff is { IsActive: true } ? UserRole.Staff : UserRole.Customer;
+
+        return ParseRegistrationRole(requestedRole);
+    }
+
+    private static UserRole ParseRegistrationRole(string requestedRole) =>
+        requestedRole.Trim().ToLowerInvariant() switch
         {
-            cleaned = "0" + cleaned[3..];
-        }
-        else if (cleaned.StartsWith("98") && cleaned.Length == 12)
+            "customer" => UserRole.Customer,
+            "staff" => UserRole.Staff,
+            "admin" => UserRole.Admin,
+            "superadmin" => throw new ValidationException("ثبت‌نام مستقیم با نقش سوپرادمین مجاز نیست."),
+            _ => throw new ValidationException("نقش انتخاب‌شده معتبر نیست.")
+        };
+
+    private static UserRole ParseTargetRole(string targetRole) =>
+        targetRole.Trim().ToLowerInvariant() switch
         {
-            cleaned = "0" + cleaned[2..];
-        }
-        else if (cleaned.StartsWith("9") && cleaned.Length == 10)
+            "customer" => UserRole.Customer,
+            "staff" => UserRole.Staff,
+            "admin" => UserRole.Admin,
+            "superadmin" => UserRole.SuperAdmin,
+            _ => throw new ValidationException("نقش انتخاب‌شده معتبر نیست.")
+        };
+
+    private static bool CanSwitchToRole(UserRole baseRole, UserRole targetRole) =>
+        targetRole == UserRole.Customer ||
+        targetRole == baseRole ||
+        (baseRole == UserRole.SuperAdmin && targetRole == UserRole.Admin);
+
+    /// <summary>
+    /// Issues a session token under an allowed active role (e.g., Staff/Admin acting as Customer or returning to their base role).
+    /// </summary>
+    public async Task<SwitchRoleResponse> SwitchRoleAsync(
+        Guid userId,
+        SwitchRoleRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.TargetRole))
         {
-            cleaned = "0" + cleaned;
+            throw new ValidationException("نقش انتخاب‌شده معتبر نیست.");
         }
 
-        return cleaned;
+        var targetRole = ParseTargetRole(request.TargetRole);
+        var user = await _userRepository.GetByIdAsync(userId, cancellationToken);
+        if (user is null)
+        {
+            throw new NotFoundException(nameof(User), userId);
+        }
+
+        if (!user.IsActive)
+        {
+            throw new ForbiddenException("حساب کاربری غیرفعال است.");
+        }
+
+        if (!CanSwitchToRole(user.Role, targetRole))
+        {
+            throw new ForbiddenException("شما مجوز تغییر به این نقش را ندارید.");
+        }
+
+        var now = _clock.UtcNow;
+        var token = CreateToken(user, targetRole, now, out var expiresAt);
+        var userDto = new UserDto(
+            user.Id,
+            user.PhoneNumber,
+            user.FullName,
+            user.Role.ToString(),
+            user.CreatedAt);
+
+        return new SwitchRoleResponse(
+            true,
+            userDto,
+            user.Role.ToString(),
+            targetRole.ToString(),
+            token,
+            expiresAt);
+    }
+
+    /// <summary>
+    /// Returns the authenticated user's base role, current active role, and switchable roles.
+    /// </summary>
+    public async Task<AuthSessionInfoDto> GetCurrentSessionAsync(
+        Guid userId,
+        string? activeRoleClaim,
+        CancellationToken cancellationToken = default)
+    {
+        var user = await _userRepository.GetByIdAsync(userId, cancellationToken);
+        if (user is null)
+        {
+            throw new NotFoundException(nameof(User), userId);
+        }
+
+        var activeRole = Enum.TryParse<UserRole>(activeRoleClaim, true, out var parsed) && CanSwitchToRole(user.Role, parsed)
+            ? parsed
+            : user.Role;
+
+        var availableRoles = new List<string> { user.Role.ToString() };
+        if (user.Role != UserRole.Customer)
+        {
+            availableRoles.Add(nameof(UserRole.Customer));
+        }
+
+        var userDto = new UserDto(
+            user.Id,
+            user.PhoneNumber,
+            user.FullName,
+            user.Role.ToString(),
+            user.CreatedAt);
+
+        return new AuthSessionInfoDto(
+            userDto,
+            user.Role.ToString(),
+            activeRole.ToString(),
+            user.Role != UserRole.Customer,
+            availableRoles);
     }
 }

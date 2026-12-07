@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using BarberSalon.Application.Staff.Interfaces;
 using BarberSalon.Application.Auth.Interfaces;
+using BarberSalon.Application.Common.Interfaces;
 using BarberSalon.Domain.Auth.Enums;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Logging;
@@ -18,6 +19,7 @@ public sealed class TokenAuthenticationHandler : AuthenticationHandler<Authentic
     private readonly IStaffRepository _staffRepository;
     private readonly IUserRepository _userRepository;
     private readonly ReminderAdminSession _reminderAdminSession;
+    private readonly IClock? _clock;
 
     public TokenAuthenticationHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options,
@@ -25,12 +27,14 @@ public sealed class TokenAuthenticationHandler : AuthenticationHandler<Authentic
         UrlEncoder encoder,
         IStaffRepository staffRepository,
         IUserRepository userRepository,
-        ReminderAdminSession reminderAdminSession)
+        ReminderAdminSession reminderAdminSession,
+        IClock? clock = null)
         : base(options, logger, encoder)
     {
         _staffRepository = staffRepository;
         _userRepository = userRepository;
         _reminderAdminSession = reminderAdminSession;
+        _clock = clock;
     }
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
@@ -68,6 +72,15 @@ public sealed class TokenAuthenticationHandler : AuthenticationHandler<Authentic
                         var subParts = decodedPayload.Split(':');
                         var phone = subParts.Length > 0 ? subParts[0] : "";
                         var roleStr = subParts.Length > 1 ? subParts[1] : "Customer";
+
+                        if (subParts.Length >= 3 && long.TryParse(subParts[2], out var expUnix))
+                        {
+                            var nowUtc = _clock?.UtcNow ?? DateTime.UtcNow;
+                            if (DateTimeOffset.FromUnixTimeSeconds(expUnix) <= new DateTimeOffset(nowUtc))
+                            {
+                                return AuthenticateResult.Fail("Token has expired.");
+                            }
+                        }
 
                         var claims = new List<Claim>
                         {

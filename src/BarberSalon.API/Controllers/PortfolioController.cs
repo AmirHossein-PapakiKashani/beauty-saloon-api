@@ -1,6 +1,8 @@
 using BarberSalon.API.Common;
+using BarberSalon.Application.Common.Exceptions;
 using BarberSalon.Application.Portfolio.DTOs;
 using BarberSalon.Application.Portfolio.Services;
+using BarberSalon.Domain.Common;
 using Microsoft.AspNetCore.Mvc;
 
 namespace BarberSalon.API.Controllers;
@@ -30,22 +32,46 @@ public sealed class PortfolioController(PortfolioService portfolioService) : Con
 
     [HttpPost]
     [ProducesResponseType(typeof(ApiResponse<PortfolioItemDto>), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ApiResponse<object?>), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> Create([FromBody] CreatePortfolioItemRequest req, CancellationToken ct)
     {
-        var item = await portfolioService.CreateAsync(req, ct);
-        return Created($"/api/v1/portfolio/{item.Id}",
-            ApiResponse<PortfolioItemDto>.CreateSuccess(item, "Portfolio item created successfully."));
+        try
+        {
+            var item = await portfolioService.CreateAsync(req, ct);
+            return Created($"/api/v1/portfolio/{item.Id}",
+                ApiResponse<PortfolioItemDto>.CreateSuccess(item, "Portfolio item created successfully."));
+        }
+        catch (DomainException ex)
+        {
+            return BadRequest(new ApiResponse<object?>(null, false, ex.Message));
+        }
+        catch (ValidationException ex)
+        {
+            return BadRequest(new ApiResponse<object?>(null, false, ex.Message));
+        }
     }
 
     [HttpPut("{id:guid}")]
     [ProducesResponseType(typeof(ApiResponse<PortfolioItemDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object?>), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> Update(Guid id, [FromBody] UpdatePortfolioItemRequest req, CancellationToken ct)
     {
-        var item = await portfolioService.UpdateAsync(id, req, ct);
-        if (item is null)
-            return NotFound(new ApiResponse<object?>(null, false, $"Portfolio item '{id}' not found."));
+        try
+        {
+            var item = await portfolioService.UpdateAsync(id, req, ct);
+            if (item is null)
+                return NotFound(new ApiResponse<object?>(null, false, $"Portfolio item '{id}' not found."));
 
-        return Ok(ApiResponse<PortfolioItemDto>.CreateSuccess(item, "Portfolio item updated successfully."));
+            return Ok(ApiResponse<PortfolioItemDto>.CreateSuccess(item, "Portfolio item updated successfully."));
+        }
+        catch (DomainException ex)
+        {
+            return BadRequest(new ApiResponse<object?>(null, false, ex.Message));
+        }
+        catch (ValidationException ex)
+        {
+            return BadRequest(new ApiResponse<object?>(null, false, ex.Message));
+        }
     }
 
     [HttpDelete("{id:guid}")]

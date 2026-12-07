@@ -23,5 +23,8 @@ public record StaffDto(
     string? AvatarUrl = null,
     decimal DefaultCommissionRate = 0m,
     Dictionary<Guid, decimal>? ServiceCommissionRates = null,
-    Guid? SalonId = null
+    Guid? SalonId = null,
+    decimal? SalonScore = null,
+    decimal? CustomerRatingAverage = null,
+    int CustomerReviewCount = 0
 );

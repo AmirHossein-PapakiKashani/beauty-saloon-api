@@ -58,6 +58,19 @@ public sealed class SalonServiceManager
         return services.Select(s => MapToDto(s, activeStaff)).ToList();
     }
 
+    /// <summary>Returns all inactive/archived services as DTOs.</summary>
+    public async Task<List<SalonServiceDto>> GetAllInactiveAsync(CancellationToken cancellationToken = default)
+    {
+        var services = await _repository.GetAllAsync(cancellationToken);
+        List<StaffMember>? activeStaff = null;
+        if (_staffRepository != null)
+        {
+            activeStaff = await _staffRepository.GetAllActiveAsync(cancellationToken);
+        }
+
+        return services.Where(s => !s.IsActive).Select(s => MapToDto(s, activeStaff)).ToList();
+    }
+
     /// <summary>
     /// Returns a single service by its identifier.
     /// </summary>
@@ -141,6 +154,25 @@ public sealed class SalonServiceManager
             service.AssignToSalon(request.SalonId.Value);
         }
 
+        _repository.Update(service);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        return MapToDto(service);
+    }
+
+    /// <summary>
+    /// Toggles or explicitly sets the active status of a salon service without altering other fields.
+    /// </summary>
+    public async Task<SalonServiceDto> SetActiveStatusAsync(
+        Guid id,
+        bool? isActive = null,
+        CancellationToken cancellationToken = default)
+    {
+        var service = await _repository.GetByIdAsync(id, cancellationToken)
+            ?? throw new NotFoundException(nameof(SalonService), id);
+
+        var targetState = isActive ?? !service.IsActive;
+        service.SetActive(targetState);
         _repository.Update(service);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 

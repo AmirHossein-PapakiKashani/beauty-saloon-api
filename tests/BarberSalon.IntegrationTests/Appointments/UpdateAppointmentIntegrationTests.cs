@@ -121,4 +121,70 @@ public sealed class UpdateAppointmentIntegrationTests : IClassFixture<BarberSalo
         data.GetProperty("time").GetString().Should().Be("14:00");
         data.GetProperty("notes").GetString().Should().Be("Updated special request");
     }
+
+    [Fact]
+    public async Task Put_UpdateMultiServiceAppointment_RejectsChangingPrimaryServiceWithoutServiceIds_AndPreservesBundleOnReschedule()
+    {
+        Guid appointmentId;
+        Guid staffId;
+        Guid service1Id;
+        Guid service2Id;
+        Guid service3Id;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var customer = User.Create($"0912{Random.Shared.Next(1000000, 9999999)}", DateTime.UtcNow, BarberSalon.Domain.Auth.Enums.UserRole.Customer, "مشتری چندسرویسه");
+            var service1 = SalonService.Create("کوتاهی", "", 30, 150000m, "Haircut");
+            var service2 = SalonService.Create("رنگ", "", 60, 350000m, "Color");
+            var service3 = SalonService.Create("اصلاح", "", 30, 100000m, "Beard");
+            var staff = StaffMember.Create("استایلیست", $"multi-{Guid.NewGuid():N}", $"0912{Random.Shared.Next(1000000, 9999999)}", "", "Stylist", 5,
+                serviceIds: [service1.Id, service2.Id, service3.Id]);
+            var slot = TimeSlot.Create(DateOnly.FromDateTime(DateTime.UtcNow.AddDays(4)), new TimeOnly(10, 0), new TimeOnly(11, 30));
+            var appointment = Appointment.Create(
+                customer.Id, staff.Id, service1.Id, slot, 500000m,
+                additionalServiceIds: [service2.Id],
+                bookedServicePrices: [150000m, 350000m]);
+            db.AddRange(customer, service1, service2, service3, staff, appointment);
+            await db.SaveChangesAsync();
+
+            appointmentId = appointment.Id;
+            staffId = staff.Id;
+            service1Id = service1.Id;
+            service2Id = service2.Id;
+            service3Id = service3.Id;
+        }
+
+        var dateStr = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(4)).ToString("yyyy-MM-dd");
+
+        // Changing primary service without full serviceIds must be rejected
+        var invalidRes = await _client.PutAsJsonAsync($"/api/v1/appointments/{appointmentId}",
+            new UpdateAppointmentRequest(staffId, service3Id, dateStr, "12:00"));
+        invalidRes.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        // Rescheduling while keeping primary service preserves both services, combined price and 90m duration
+        var validRes = await _client.PutAsJsonAsync($"/api/v1/appointments/{appointmentId}",
+            new UpdateAppointmentRequest(staffId, service1Id, dateStr, "12:00"));
+        validRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        var updated = (await validRes.Content.ReadFromJsonAsync<JsonElement>(_jsonOptions)).GetProperty("data");
+        updated.GetProperty("price").GetDecimal().Should().Be(500000m);
+        updated.GetProperty("serviceName").GetString().Should().Be("کوتاهی + رنگ");
+        updated.GetProperty("serviceIds").EnumerateArray().Select(x => x.GetGuid()).Should().Equal(service1Id, service2Id);
+
+        using (var verifyScope = _factory.Services.CreateScope())
+        {
+            var verifyDb = verifyScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var saved = await verifyDb.Appointments.FindAsync(appointmentId);
+            saved.Should().NotBeNull();
+            saved!.TimeSlot.StartTime.Should().Be(new TimeOnly(12, 0));
+            saved.TimeSlot.EndTime.Should().Be(new TimeOnly(13, 30));
+        }
+
+        // Updating with explicit ServiceIds updates services, price and total duration cleanly
+        var explicitRes = await _client.PutAsJsonAsync($"/api/v1/appointments/{appointmentId}",
+            new UpdateAppointmentRequest(staffId, service3Id, dateStr, "14:00", ServiceIds: [service3Id, service1Id]));
+        explicitRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        var explicitUpdated = (await explicitRes.Content.ReadFromJsonAsync<JsonElement>(_jsonOptions)).GetProperty("data");
+        explicitUpdated.GetProperty("price").GetDecimal().Should().Be(250000m);
+        explicitUpdated.GetProperty("serviceIds").EnumerateArray().Select(x => x.GetGuid()).Should().Equal(service3Id, service1Id);
+    }
 }

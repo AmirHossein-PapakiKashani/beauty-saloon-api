@@ -47,12 +47,13 @@ jobs:
           # 2. Belt-and-suspenders: drop app_offline.htm too
           New-Item "$deployPath\app_offline.htm" -ItemType File -Force
 
-          # 3. Remove old files except web.config, logs, and app_offline.htm
+          # 3. Remove old files except web.config, logs, wwwroot, and app_offline.htm
           Get-ChildItem $deployPath |
               Where-Object {
                   $_.Name -ne "web.config" -and
                   $_.Name -ne "app_offline.htm" -and
-                  $_.Name -ne "logs"
+                  $_.Name -ne "logs" -and
+                  $_.Name -ne "wwwroot"
               } |
               Remove-Item -Recurse -Force
 

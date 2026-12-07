@@ -15,5 +15,6 @@ public sealed record UpdateAppointmentRequest(
     string Date,
     string StartTime,
     decimal? Price = null,
-    string? Notes = null
+    string? Notes = null,
+    IReadOnlyList<Guid>? ServiceIds = null
 );

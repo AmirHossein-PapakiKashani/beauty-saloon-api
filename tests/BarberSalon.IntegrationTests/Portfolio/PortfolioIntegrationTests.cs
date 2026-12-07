@@ -98,5 +98,55 @@ public class PortfolioIntegrationTests : IClassFixture<BarberSalonWebFactory>
         await _client.DeleteAsync($"/api/v1/portfolio/{created.Id}");
     }
 
+    [Fact]
+    public async Task UploadThenCreatePortfolioItem_EndToEnd_WorksAndServesImages()
+    {
+        byte[] imgBytes = { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10 };
+        async Task<string> UploadOne(string fileName)
+        {
+            using var content = new MultipartFormDataContent();
+            var fileContent = new ByteArrayContent(imgBytes);
+            fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/jpeg");
+            content.Add(fileContent, "file", fileName);
+            var uploadRes = await _client.PostAsync("/api/v1/upload", content);
+            uploadRes.StatusCode.Should().Be(HttpStatusCode.OK);
+            var uploadJson = await uploadRes.Content.ReadFromJsonAsync<JsonElement>();
+            return uploadJson.GetProperty("data").GetProperty("url").GetString()!;
+        }
+
+        var beforeUrl = await UploadOne("before.jpg");
+        var afterUrl = await UploadOne("after.jpg");
+
+        var createResponse = await _client.PostAsJsonAsync("/api/v1/portfolio", new CreatePortfolioItemRequest(
+            "نمونه‌کار آپلود شده",
+            "haircut",
+            beforeUrl,
+            afterUrl,
+            "تست کامل آپلود",
+            null));
+
+        createResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+        var created = (await createResponse.Content.ReadFromJsonAsync<ApiResponseEnvelope<PortfolioItemDto>>(JsonOptions))!.Data;
+        created.BeforeImageUrl.Should().Be(beforeUrl);
+        created.AfterImageUrl.Should().Be(afterUrl);
+
+        var fetchAfter = await _client.GetAsync(new Uri(afterUrl).PathAndQuery);
+        fetchAfter.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        await _client.DeleteAsync($"/api/v1/portfolio/{created.Id}");
+    }
+
+    [Fact]
+    public async Task CreatePortfolioItem_WithEmptyTitle_Returns400BadRequest()
+    {
+        var response = await _client.PostAsJsonAsync("/api/v1/portfolio", new CreatePortfolioItemRequest(
+            "",
+            "haircut",
+            "https://example.com/a.jpg",
+            "https://example.com/b.jpg"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
     private sealed record ApiResponseEnvelope<T>(T Data, bool Success, string Message);
 }

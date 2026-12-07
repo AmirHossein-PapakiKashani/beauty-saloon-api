@@ -93,8 +93,8 @@ public class AuthServiceTests
     public async Task SendOtpAsync_WhenPreviousActiveOtpsExist_ShouldInvalidateAllBeforeCreatingNew()
     {
         // Arrange
-        var oldOtp1 = OtpCode.Create("09123456789", "11111", _utcNow.AddMinutes(-2));
-        var oldOtp2 = OtpCode.Create("09123456789", "22222", _utcNow.AddMinutes(-1));
+        var oldOtp1 = OtpCode.Create("09123456789", "11111", _utcNow.AddMinutes(-3));
+        var oldOtp2 = OtpCode.Create("09123456789", "22222", _utcNow.AddMinutes(-2));
 
         _otpRepository.GetActiveListByPhoneNumberAsync("09123456789", _utcNow, Arg.Any<CancellationToken>())
             .Returns(new List<OtpCode> { oldOtp1, oldOtp2 });
@@ -380,5 +380,124 @@ public class AuthServiceTests
         {
             activeOtp.IsUsed.Should().BeFalse();
         }
+    }
+
+    [Fact]
+    public async Task SendOtpAsync_WhenRegisterModeAndPhoneAlreadyRegistered_ThrowsValidationException()
+    {
+        var existingUser = User.Create("09123456789", _utcNow.AddDays(-1), UserRole.Customer, "Ali");
+        _userRepository.GetByPhoneNumberAsync("09123456789", Arg.Any<CancellationToken>())
+            .Returns(existingUser);
+
+        var act = () => _sut.SendOtpAsync(new SendOtpRequest("+989123456789", Mode: "register", Role: "staff"));
+
+        await act.Should().ThrowAsync<ValidationException>()
+            .WithMessage("*قب*ثبت*");
+        await _smsService.DidNotReceive().SendOtpAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task VerifyOtpAsync_WhenRegisterModeAndPhoneAlreadyRegistered_ThrowsValidationException()
+    {
+        var existingUser = User.Create("09123456789", _utcNow.AddDays(-1), UserRole.Customer, "Ali");
+        var otp = OtpCode.Create("09123456789", "54321", _utcNow.AddMinutes(-1));
+        _otpRepository.GetActiveByPhoneNumberAsync("09123456789", _utcNow, Arg.Any<CancellationToken>())
+            .Returns(otp);
+        _userRepository.GetByPhoneNumberAsync("09123456789", Arg.Any<CancellationToken>())
+            .Returns(existingUser);
+
+        var act = () => _sut.VerifyOtpAsync(new VerifyOtpRequest("+989123456789", "54321", Mode: "register", Role: "admin"));
+
+        await act.Should().ThrowAsync<ValidationException>()
+            .WithMessage("*قب*ثبت*");
+        await _userRepository.DidNotReceive().AddAsync(Arg.Any<User>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SendOtpAsync_WithinCooldownWindow_ThrowsValidationException_AndDoesNotSendSmsOrInvalidateOtp()
+    {
+        var recentOtp = OtpCode.Create("09123456789", "11111", _utcNow.AddSeconds(-30));
+        _otpRepository.GetActiveListByPhoneNumberAsync("09123456789", _utcNow, Arg.Any<CancellationToken>())
+            .Returns(new List<OtpCode> { recentOtp });
+
+        var act = () => _sut.SendOtpAsync(new SendOtpRequest("09123456789"));
+
+        await act.Should().ThrowAsync<RateLimitException>()
+            .WithMessage("*60 ثانیه*");
+        recentOtp.IsUsed.Should().BeFalse();
+        await _otpRepository.DidNotReceive().AddAsync(Arg.Any<OtpCode>(), Arg.Any<CancellationToken>());
+        await _smsService.DidNotReceive().SendOtpAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("staff", UserRole.Staff, "Staff")]
+    [InlineData("admin", UserRole.Admin, "Admin")]
+    public async Task VerifyOtpAsync_WhenRegisteringWithRequestedRole_PersistsRequestedRole(
+        string requestedRole,
+        UserRole expectedRole,
+        string expectedDtoRole)
+    {
+        var otp = OtpCode.Create("09123456789", "54321", _utcNow.AddMinutes(-1));
+        _otpRepository.GetActiveByPhoneNumberAsync("09123456789", _utcNow, Arg.Any<CancellationToken>())
+            .Returns(otp);
+        _userRepository.GetByPhoneNumberAsync("09123456789", Arg.Any<CancellationToken>())
+            .Returns((User?)null);
+
+        var response = await _sut.VerifyOtpAsync(
+            new VerifyOtpRequest("09123456789", "54321", Mode: "register", Role: requestedRole));
+
+        response.User!.Role.Should().Be(expectedDtoRole);
+        await _userRepository.Received(1).AddAsync(
+            Arg.Is<User>(u => u.Role == expectedRole),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task VerifyOtpAsync_WhenExistingCustomerMatchesActiveStaff_PromotesToStaffAndPreservesStaffRole()
+    {
+        var staffRepo = Substitute.For<BarberSalon.Application.Staff.Interfaces.IStaffRepository>();
+        var sutWithStaff = new AuthService(_otpRepository, _userRepository, _smsService, _otpGenerator, _clock, _unitOfWork, staffRepo);
+
+        var existingUser = User.Create("09123456789", _utcNow.AddDays(-2), UserRole.Customer, "Ali");
+        var staff = BarberSalon.Domain.Staff.Entities.StaffMember.Create("Ali Stylist", "ali-stylist", "09123456789", "", "Stylist", 4);
+        var otp = OtpCode.Create("09123456789", "54321", _utcNow.AddMinutes(-1));
+
+        _otpRepository.GetActiveByPhoneNumberAsync("09123456789", _utcNow, Arg.Any<CancellationToken>()).Returns(otp);
+        _userRepository.GetByPhoneNumberAsync("09123456789", Arg.Any<CancellationToken>()).Returns(existingUser);
+        staffRepo.GetByPhoneNumberAsync("09123456789", Arg.Any<CancellationToken>()).Returns(staff);
+
+        var response = await sutWithStaff.VerifyOtpAsync(new VerifyOtpRequest("09123456789", "54321"));
+
+        response.User!.Role.Should().Be("Staff");
+        existingUser.Role.Should().Be(UserRole.Staff);
+        staff.UserId.Should().Be(existingUser.Id);
+    }
+
+    [Fact]
+    public async Task VerifyOtpAsync_WhenRegisteringAsSuperAdmin_ThrowsValidationException()
+    {
+        var otp = OtpCode.Create("09123456789", "54321", _utcNow.AddMinutes(-1));
+        _otpRepository.GetActiveByPhoneNumberAsync("09123456789", _utcNow, Arg.Any<CancellationToken>()).Returns(otp);
+        _userRepository.GetByPhoneNumberAsync("09123456789", Arg.Any<CancellationToken>()).Returns((User?)null);
+
+        var act = () => _sut.VerifyOtpAsync(new VerifyOtpRequest("09123456789", "54321", Mode: "register", Role: "superadmin"));
+
+        await act.Should().ThrowAsync<ValidationException>();
+    }
+
+    [Fact]
+    public async Task VerifyOtpAsync_WhenValidCode_IssuesTokenWithExtended30DayLifetime()
+    {
+        var otp = OtpCode.Create("09123456789", "54321", _utcNow.AddMinutes(-1));
+        _otpRepository.GetActiveByPhoneNumberAsync("09123456789", _utcNow, Arg.Any<CancellationToken>()).Returns(otp);
+        _userRepository.GetByPhoneNumberAsync("09123456789", Arg.Any<CancellationToken>()).Returns((User?)null);
+
+        var response = await _sut.VerifyOtpAsync(new VerifyOtpRequest("09123456789", "54321"));
+
+        response.ExpiresAt.Should().Be(_utcNow.AddDays(30));
+        var payloadPart = response.Token!.Split('_')[2];
+        var decoded = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(payloadPart));
+        var expectedExp = new DateTimeOffset(_utcNow.AddDays(30)).ToUnixTimeSeconds().ToString();
+        decoded.Should().EndWith($":{expectedExp}");
     }
 }

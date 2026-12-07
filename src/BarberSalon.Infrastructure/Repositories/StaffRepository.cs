@@ -1,3 +1,4 @@
+using BarberSalon.Application.Common;
 using BarberSalon.Application.Staff.Interfaces;
 using BarberSalon.Domain.Staff.Entities;
 using BarberSalon.Infrastructure.Persistence;
@@ -37,7 +38,7 @@ public sealed class StaffRepository : IStaffRepository
     /// <inheritdoc />
     public async Task<StaffMember?> GetByPhoneNumberAsync(string phoneNumber, CancellationToken cancellationToken = default)
     {
-        var normalizedPhone = phoneNumber.Trim();
+        var normalizedPhone = PhoneNumberNormalizer.Normalize(phoneNumber);
         return await _context.StaffMembers
             .FirstOrDefaultAsync(s => s.PhoneNumber == normalizedPhone, cancellationToken);
     }

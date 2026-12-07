@@ -68,6 +68,9 @@ public sealed class StaffMember : BaseEntity
     /// <summary>Default base commission percentage (0 to 100).</summary>
     public decimal DefaultCommissionRate { get; private set; }
 
+    /// <summary>Optional internal rating/score assigned by the salon to this staff member (0 to 100).</summary>
+    public decimal? SalonScore { get; private set; }
+
     private Dictionary<Guid, decimal>? _serviceCommissionRates;
     /// <summary>Per-service commission percentage overrides (0 to 100).</summary>
     public Dictionary<Guid, decimal> ServiceCommissionRates
@@ -255,6 +258,20 @@ public sealed class StaffMember : BaseEntity
         }
 
         ServicePrices[serviceId] = price;
+        Touch();
+    }
+
+    /// <summary>
+    /// Sets or clears the internal salon-assigned score for this staff member (0 to 100).
+    /// </summary>
+    public void SetSalonScore(decimal? score)
+    {
+        if (score is < 0m or > 100m)
+        {
+            throw new DomainException("SalonScore must be between 0 and 100.");
+        }
+
+        SalonScore = score;
         Touch();
     }
 

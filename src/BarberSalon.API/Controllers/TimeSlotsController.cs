@@ -44,12 +44,57 @@ public sealed class TimeSlotsController : ControllerBase
         [FromQuery] string? date,
         [FromQuery] Guid? staffId = null,
         [FromQuery] int? duration = null,
+        [FromQuery] Guid? serviceId = null,
+        [FromQuery(Name = "serviceIds")] string[]? serviceIds = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
-            var slots = await _bookingService.GetAvailableTimeSlotsAsync(date ?? string.Empty, staffId, duration, cancellationToken);
+            var parsedServiceIds = ServiceIdQueryParser.Parse(serviceId, serviceIds);
+            var slots = await _bookingService.GetAvailableTimeSlotsAsync(
+                date ?? string.Empty,
+                staffId,
+                duration,
+                parsedServiceIds,
+                cancellationToken);
             return Ok(ApiResponse<List<TimeSlotDto>>.CreateSuccess(slots, "Available time slots retrieved successfully."));
+        }
+        catch (ValidationException ex)
+        {
+            return BadRequest(new ApiResponse<object?>(null, false, ex.Message));
+        }
+        catch (NotFoundException ex)
+        {
+            return NotFound(new ApiResponse<object?>(null, false, ex.Message));
+        }
+    }
+
+    /// <summary>
+    /// Returns per-staff comparison rows with salon score, customer satisfaction, total bundled price/duration,
+    /// and conflict-free slots on the requested date for one or more selected services.
+    /// </summary>
+    [HttpGet("staff-comparison")]
+    [ProducesResponseType(typeof(ApiResponse<List<StaffComparisonAvailabilityDto>>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object?>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<object?>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetStaffComparison(
+        [FromQuery] string? date,
+        [FromQuery] Guid? serviceId = null,
+        [FromQuery(Name = "serviceIds")] string[]? serviceIds = null,
+        [FromQuery] int? duration = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var parsedServiceIds = ServiceIdQueryParser.Parse(serviceId, serviceIds);
+            var comparison = await _bookingService.GetStaffComparisonAvailabilityAsync(
+                date ?? string.Empty,
+                parsedServiceIds,
+                duration,
+                cancellationToken);
+            return Ok(ApiResponse<List<StaffComparisonAvailabilityDto>>.CreateSuccess(
+                comparison,
+                "Staff availability comparison retrieved successfully."));
         }
         catch (ValidationException ex)
         {

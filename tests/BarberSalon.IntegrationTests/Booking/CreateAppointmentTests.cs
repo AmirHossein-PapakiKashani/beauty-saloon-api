@@ -485,5 +485,37 @@ public class CreateAppointmentTests : IClassFixture<BarberSalonWebFactory>
         getEnvelope!.Data.Price.Should().Be(450000m);
     }
 
+    [Fact]
+    public async Task CreateAppointment_WhenServiceIdsContainsEmptyGuid_Returns400BadRequest()
+    {
+        Guid customerId;
+        Guid staffId;
+        Guid serviceId;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var user = User.Create($"0912{Random.Shared.Next(1000000, 9999999)}", DateTime.UtcNow, UserRole.Customer, "EmptyGuid Tester");
+            var service = SalonService.Create("پاکسازی پوست", "", 45, 250000m, "Facial");
+            var staff = StaffMember.Create("فیشیالیست", $"facial-{Guid.NewGuid():N}", $"0912{Random.Shared.Next(1000000, 9999999)}", "", "Facial", 4,
+                serviceIds: [service.Id]);
+            db.AddRange(user, service, staff);
+            await db.SaveChangesAsync();
+            customerId = user.Id;
+            staffId = staff.Id;
+            serviceId = service.Id;
+        }
+
+        var request = new CreateAppointmentRequest(
+            customerId,
+            staffId,
+            serviceId,
+            GetFutureDateString(5),
+            "11:00",
+            ServiceIds: [serviceId, Guid.Empty]);
+
+        var response = await _client.PostAsJsonAsync(Endpoint, request);
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
     private sealed record ApiResponseEnvelope<T>(T Data, bool Success, string Message);
 }

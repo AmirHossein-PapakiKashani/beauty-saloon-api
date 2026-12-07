@@ -109,4 +109,70 @@ public sealed class ServiceToggleActiveIntegrationTests : IClassFixture<BarberSa
             dbService!.IsActive.Should().BeTrue();
         }
     }
+
+    [Fact]
+    public async Task GetServices_WithStatusAllOrAdminToken_RetainsInactiveServices_AndEditPreservesInactiveStatus()
+    {
+        Guid serviceId;
+        var uniqueName = $"سرویس غیرفعال {Guid.NewGuid():N}";
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var s = SalonService.Create(uniqueName, 30, 150000, "Hair");
+            db.SalonServices.Add(s);
+            await db.SaveChangesAsync();
+            serviceId = s.Id;
+        }
+
+        // Turn off via PUT (isActive: false)
+        var disableResponse = await _client.PutAsJsonAsync($"/api/v1/salon-services/{serviceId}", new
+        {
+            name = uniqueName,
+            description = "توضیح",
+            durationMinutes = 30,
+            price = 150000,
+            category = "Hair",
+            isActive = false
+        });
+        disableResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // 1. Public default GET still hides inactive service
+        var publicList = await _client.GetFromJsonAsync<ApiResponse<List<SalonServiceDto>>>("/api/v1/salon-services");
+        publicList!.Data.Should().NotContain(s => s.Id == serviceId);
+
+        // 2. GET with ?status=all returns inactive service
+        var allList = await _client.GetFromJsonAsync<ApiResponse<List<SalonServiceDto>>>("/api/v1/salon-services?status=all");
+        allList!.Data.Should().Contain(s => s.Id == serviceId && !s.IsActive);
+
+        // 3. GET with ?status=inactive returns inactive service
+        var inactiveList = await _client.GetFromJsonAsync<ApiResponse<List<SalonServiceDto>>>("/api/v1/salon-services?status=inactive");
+        inactiveList!.Data.Should().Contain(s => s.Id == serviceId && !s.IsActive);
+
+        // 4. GET as Admin without status query retains inactive service
+        using var adminReq = new HttpRequestMessage(HttpMethod.Get, "/api/v1/salon-services");
+        adminReq.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "mock_admin_token");
+        var adminRes = await _client.SendAsync(adminReq);
+        adminRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        var adminList = await adminRes.Content.ReadFromJsonAsync<ApiResponse<List<SalonServiceDto>>>();
+        adminList!.Data.Should().Contain(s => s.Id == serviceId && !s.IsActive);
+
+        // 5. Editing inactive service without isActive field preserves IsActive == false
+        var editResponse = await _client.PutAsJsonAsync($"/api/v1/salon-services/{serviceId}", new
+        {
+            name = $"{uniqueName} ویرایش",
+            description = "توضیح جدید",
+            durationMinutes = 45,
+            price = 180000,
+            category = "Hair"
+        });
+        editResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var edited = await editResponse.Content.ReadFromJsonAsync<ApiResponse<SalonServiceDto>>();
+        edited!.Data.IsActive.Should().BeFalse();
+
+        // 6. PATCH toggle-active re-enables service
+        var toggleResponse = await _client.PatchAsync($"/api/v1/salon-services/{serviceId}/toggle-active", null);
+        toggleResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var toggled = await toggleResponse.Content.ReadFromJsonAsync<ApiResponse<SalonServiceDto>>();
+        toggled!.Data.IsActive.Should().BeTrue();
+    }
 }

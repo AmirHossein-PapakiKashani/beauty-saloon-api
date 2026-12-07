@@ -67,6 +67,7 @@ public static class DbSeeder
         BEFORE INSERT OR UPDATE OF "StaffId", "Date", "StartTime", "EndTime", "Status" ON "Appointments"
         FOR EACH ROW EXECUTE FUNCTION guard_appointment_overlap();
         """,
+        @"CREATE UNIQUE INDEX IF NOT EXISTS ""IX_Users_PhoneNumber"" ON ""Users"" (""PhoneNumber"");",
         @"ALTER TABLE IF EXISTS ""Users"" ADD COLUMN IF NOT EXISTS ""LastActiveAt"" timestamp with time zone;",
         @"ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""ServicePrices"" text;",
         @"ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""AvatarUrl"" character varying(500);",
@@ -138,7 +139,8 @@ public static class DbSeeder
         @"ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""SalonId"" uuid;",
         @"CREATE INDEX IF NOT EXISTS ""IX_StaffMembers_SalonId"" ON ""StaffMembers"" (""SalonId"");",
         @"ALTER TABLE IF EXISTS ""PortfolioItems"" ADD COLUMN IF NOT EXISTS ""SalonId"" uuid;",
-        @"CREATE INDEX IF NOT EXISTS ""IX_PortfolioItems_SalonId"" ON ""PortfolioItems"" (""SalonId"");"
+        @"CREATE INDEX IF NOT EXISTS ""IX_PortfolioItems_SalonId"" ON ""PortfolioItems"" (""SalonId"");",
+        @"ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""SalonScore"" numeric(5,2);"
     };
 
     public static async Task<List<string>> ExecuteEvolutionStatementsAsync(AppDbContext context,

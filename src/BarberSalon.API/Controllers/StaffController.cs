@@ -1,7 +1,10 @@
 using BarberSalon.API.Common;
+using BarberSalon.Application.Booking.DTOs;
+using BarberSalon.Application.Booking.Services;
 using BarberSalon.Application.Common.Exceptions;
 using BarberSalon.Application.Staff.DTOs;
 using BarberSalon.Application.Staff.Services;
+using BarberSalon.Domain.Common;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -33,10 +36,12 @@ public sealed class StaffController : ControllerBase
     [HttpGet]
     [ProducesResponseType(typeof(ApiResponse<List<StaffDto>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<StaffDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object?>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object?>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetAll(
         [FromQuery] string? status = null,
         [FromQuery] Guid? serviceId = null,
+        [FromQuery(Name = "serviceIds")] string[]? serviceIds = null,
         [FromQuery] string? slug = null,
         CancellationToken cancellationToken = default)
     {
@@ -53,10 +58,18 @@ public sealed class StaffController : ControllerBase
             }
         }
 
-        if (serviceId.HasValue)
+        try
         {
-            var staffByService = await _staffService.GetByServiceIdAsync(serviceId.Value, cancellationToken);
-            return Ok(ApiResponse<List<StaffDto>>.CreateSuccess(staffByService, "Staff members for service retrieved successfully."));
+            var requestedServiceIds = ServiceIdQueryParser.Parse(serviceId, serviceIds);
+            if (requestedServiceIds.Count > 0)
+            {
+                var staffByService = await _staffService.GetByServiceIdsAsync(requestedServiceIds, cancellationToken);
+                return Ok(ApiResponse<List<StaffDto>>.CreateSuccess(staffByService, "Staff members for services retrieved successfully."));
+            }
+        }
+        catch (ValidationException ex)
+        {
+            return BadRequest(new ApiResponse<object?>(null, false, ex.Message));
         }
 
         if (string.Equals(status, "all", StringComparison.OrdinalIgnoreCase))
@@ -67,6 +80,44 @@ public sealed class StaffController : ControllerBase
 
         var staff = await _staffService.GetAllActiveAsync(cancellationToken);
         return Ok(ApiResponse<List<StaffDto>>.CreateSuccess(staff, "Active staff members retrieved successfully."));
+    }
+
+    /// <summary>
+    /// Returns an at-a-glance comparison of eligible active staff members including salon score,
+    /// customer review rating, total bundled price/duration, and conflict-free slots for a date.
+    /// </summary>
+    [HttpGet("availability")]
+    [ProducesResponseType(typeof(ApiResponse<List<StaffComparisonAvailabilityDto>>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object?>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<object?>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetComparisonAvailability(
+        [FromServices] BookingService bookingService,
+        [FromQuery] string? date,
+        [FromQuery] Guid? serviceId = null,
+        [FromQuery(Name = "serviceIds")] string[]? serviceIds = null,
+        [FromQuery] int? duration = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var parsedServiceIds = ServiceIdQueryParser.Parse(serviceId, serviceIds);
+            var comparison = await bookingService.GetStaffComparisonAvailabilityAsync(
+                date ?? string.Empty,
+                parsedServiceIds,
+                duration,
+                cancellationToken);
+            return Ok(ApiResponse<List<StaffComparisonAvailabilityDto>>.CreateSuccess(
+                comparison,
+                "Staff availability comparison retrieved successfully."));
+        }
+        catch (ValidationException ex)
+        {
+            return BadRequest(new ApiResponse<object?>(null, false, ex.Message));
+        }
+        catch (NotFoundException ex)
+        {
+            return NotFound(new ApiResponse<object?>(null, false, ex.Message));
+        }
     }
 
     /// <summary>Returns a single staff member by their unique identifier.</summary>
@@ -99,6 +150,10 @@ public sealed class StaffController : ControllerBase
         {
             return BadRequest(new ApiResponse<object?>(null, false, ex.Message));
         }
+        catch (DomainException ex)
+        {
+            return BadRequest(new ApiResponse<object?>(null, false, ex.Message));
+        }
     }
 
     /// <summary>Updates an existing staff member.</summary>
@@ -121,6 +176,10 @@ public sealed class StaffController : ControllerBase
             return NotFound(new ApiResponse<object?>(null, false, ex.Message));
         }
         catch (ValidationException ex)
+        {
+            return BadRequest(new ApiResponse<object?>(null, false, ex.Message));
+        }
+        catch (DomainException ex)
         {
             return BadRequest(new ApiResponse<object?>(null, false, ex.Message));
         }

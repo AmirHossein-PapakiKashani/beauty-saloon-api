@@ -370,4 +370,17 @@ public class CustomerServiceTests
         result.Should().HaveCount(1);
         await _customerRepository.Received(1).SearchAsync("رضایی", Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public async Task CreateCustomerAsync_WhenPhoneInDifferentFormatAlreadyExists_NormalizesAndThrowsValidationException()
+    {
+        _customerRepository.ExistsByPhoneNumberAsync("09121112233", Arg.Any<CancellationToken>())
+            .Returns(true);
+
+        var request = new CreateCustomerRequest("سارا محمدی", "+989121112233");
+
+        var act = () => _service.CreateCustomerAsync(request);
+
+        await act.Should().ThrowAsync<ValidationException>();
+    }
 }

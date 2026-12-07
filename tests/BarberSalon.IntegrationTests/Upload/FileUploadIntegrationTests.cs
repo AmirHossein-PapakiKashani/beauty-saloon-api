@@ -58,6 +58,41 @@ public class FileUploadIntegrationTests : IClassFixture<BarberSalonWebFactory>
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
+    [Fact]
+    public async Task Upload_ValidImage_DerivesPublicUrlFromRequest_AndServesUploadedBytes()
+    {
+        byte[] pngBytes = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+        using var content = new MultipartFormDataContent();
+        var fileContent = new ByteArrayContent(pngBytes);
+        fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/png");
+        content.Add(fileContent, "image", "sample.png");
+
+        var response = await _client.PostAsync("/api/v1/upload", content);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var envelope = await response.Content.ReadFromJsonAsync<UploadEnvelope>(JsonOptions);
+        envelope!.Data.Url.Should().NotContain(":5019");
+        var relativePath = new Uri(envelope.Data.Url).PathAndQuery;
+
+        var fetchResponse = await _client.GetAsync(relativePath);
+        fetchResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var fetchedBytes = await fetchResponse.Content.ReadAsByteArrayAsync();
+        fetchedBytes.Should().Equal(pngBytes);
+    }
+
+    [Fact]
+    public async Task Upload_OctetStreamWithValidImageExtension_Returns200()
+    {
+        byte[] jpgBytes = { 0xFF, 0xD8, 0xFF, 0xE0 };
+        using var content = new MultipartFormDataContent();
+        var fileContent = new ByteArrayContent(jpgBytes);
+        fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+        content.Add(fileContent, "file", "photo.jpg");
+
+        var response = await _client.PostAsync("/api/v1/upload", content);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     private sealed record UploadResultData(string Url);
     private sealed record UploadEnvelope(UploadResultData Data, bool Success, string Message);
 }

@@ -52,3 +52,6 @@ appsettings.Development.json
 .superpowers/
 .investigation/
 task-*/
+
+# Uploaded runtime / test files
+src/BarberSalon.API/wwwroot/uploads/

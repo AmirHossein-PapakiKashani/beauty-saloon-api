@@ -1,3 +1,4 @@
+using BarberSalon.Application.Common;
 using BarberSalon.Application.Common.Exceptions;
 using BarberSalon.Application.Common.Interfaces;
 using BarberSalon.Application.Customers.DTOs;
@@ -52,7 +53,7 @@ public sealed class CustomerService
             throw new ValidationException("Customer phone number is required.");
         }
 
-        var normalizedPhone = request.Phone.Trim();
+        var normalizedPhone = PhoneNumberNormalizer.Normalize(request.Phone);
         var exists = await _customerRepository.ExistsByPhoneNumberAsync(normalizedPhone, cancellationToken);
         if (exists)
         {
@@ -109,7 +110,7 @@ public sealed class CustomerService
             ?? throw new NotFoundException(nameof(Customer), id);
 
         var newName = string.IsNullOrWhiteSpace(request.Name) ? customer.FullName : request.Name.Trim();
-        var newPhone = string.IsNullOrWhiteSpace(request.Phone) ? customer.PhoneNumber : request.Phone.Trim();
+        var newPhone = string.IsNullOrWhiteSpace(request.Phone) ? customer.PhoneNumber : PhoneNumberNormalizer.Normalize(request.Phone);
 
         if (newPhone != customer.PhoneNumber)
         {
