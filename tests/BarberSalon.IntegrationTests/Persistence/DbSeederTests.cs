@@ -110,4 +110,14 @@ public class DbSeederTests
         Assert.Empty(await context.ReminderRules.ToListAsync());
         Assert.Empty(await context.LoyaltyAccounts.ToListAsync());
     }
+
+    [Fact]
+    public void EvolutionSqls_IncludesStaffLeaveRequestReviewColumns()
+    {
+        var joined = string.Join("\n", DbSeeder.EvolutionSqls);
+
+        Assert.Contains("\"StaffLeaveRequests\"", joined);
+        Assert.Contains("ADD COLUMN IF NOT EXISTS \"ReviewedAt\" timestamp with time zone", joined);
+        Assert.Contains("ADD COLUMN IF NOT EXISTS \"ReviewedBy\" uuid", joined);
+    }
 }

@@ -140,7 +140,9 @@ public static class DbSeeder
         @"CREATE INDEX IF NOT EXISTS ""IX_StaffMembers_SalonId"" ON ""StaffMembers"" (""SalonId"");",
         @"ALTER TABLE IF EXISTS ""PortfolioItems"" ADD COLUMN IF NOT EXISTS ""SalonId"" uuid;",
         @"CREATE INDEX IF NOT EXISTS ""IX_PortfolioItems_SalonId"" ON ""PortfolioItems"" (""SalonId"");",
-        @"ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""SalonScore"" numeric(5,2);"
+        @"ALTER TABLE IF EXISTS ""StaffMembers"" ADD COLUMN IF NOT EXISTS ""SalonScore"" numeric(5,2);",
+        @"ALTER TABLE IF EXISTS ""StaffLeaveRequests"" ADD COLUMN IF NOT EXISTS ""ReviewedAt"" timestamp with time zone;",
+        @"ALTER TABLE IF EXISTS ""StaffLeaveRequests"" ADD COLUMN IF NOT EXISTS ""ReviewedBy"" uuid;"
     };
 
     public static async Task<List<string>> ExecuteEvolutionStatementsAsync(AppDbContext context,
